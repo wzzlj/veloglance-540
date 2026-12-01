@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="286" height="378" viewBox="0 0 286 378" role="img" aria-label="VeloGlance v1.0 Night Mode and W4 Alert Simulator Preview">
+  <defs>
+    <clipPath id="screen-clip-night">
+      <rect x="20" y="20" width="246" height="322" rx="4"/>
+    </clipPath>
+    <linearGradient id="bezel-night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2A2B2F"/>
+      <stop offset="100%" stop-color="#141518"/>
+    </linearGradient>
+    <style>
+      .num { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Roboto", "Helvetica Neue", Arial, sans-serif; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .txt { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Roboto", "Helvetica Neue", Arial, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
+    </style>
+  </defs>
+
+  <!-- Edge 540 Device Bezel -->
+  <rect x="2" y="2" width="282" height="374" rx="28" fill="url(#bezel-night)" stroke="#3A3C42" stroke-width="2"/>
+  <rect x="16" y="16" width="254" height="330" rx="7" fill="#0B0B0C"/>
+  <text x="143" y="364" text-anchor="middle" fill="#8C8E96" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="3">GARMIN</text>
+
+  <!-- 246 x 322 Edge 540 Screen (Night Mode) -->
+  <g transform="translate(20, 20)" clip-path="url(#screen-clip-night)">
+    <rect x="0" y="0" width="246" height="322" fill="#0A0A0B"/>
+
+    <!-- Top Status Bar + MacBook Notch -->
+    <rect x="0" y="0" width="246" height="22" fill="#1B1C20"/>
+    <rect x="91" y="-8" width="64" height="30" rx="7" fill="#050506"/>
+    <text x="123" y="16" text-anchor="middle" fill="#FFFFFF" class="txt" font-size="15">20:18</text>
+    <text x="9" y="16" text-anchor="start" fill="#F5F5F2" class="txt" font-size="15">1:42:10</text>
+    <text x="237" y="16" text-anchor="end" fill="#F5F5F2" class="txt" font-size="15">4:32</text>
+
+    <!-- D3 Pace Balance Bar (y=32, -1.8 km/h) -->
+    <rect x="9" y="32" width="228" height="5" fill="#333336"/>
+    <rect x="122" y="29" width="2" height="11" fill="#F5F5F2"/>
+    <rect x="81" y="32" width="41" height="5" fill="#F5F5F2"/>
+    <rect x="81" y="29" width="2" height="11" fill="#F5F5F2"/>
+
+    <!-- Speed x Grade Band -->
+    <!-- Left: Steep climb +7.8% -->
+    <line x1="21" y1="93" x2="69" y2="59" stroke="#484A52" stroke-width="10" stroke-linecap="butt"/>
+    <text x="45" y="84" text-anchor="middle" fill="#F5F5F2" class="num" font-size="22">+7.8%</text>
+
+    <!-- Quiet vertical divider x=84 -->
+    <rect x="84" y="45" width="1" height="62" fill="#333336"/>
+
+    <!-- Right: Instant Speed + stacked km /h + LP / AVG -->
+    <text x="157" y="81" text-anchor="middle" fill="#F5F5F2" class="num" font-size="42">19.4</text>
+    <text x="206" y="67" text-anchor="start" fill="#9A9A95" class="txt" font-size="10">km</text>
+    <text x="206" y="79" text-anchor="start" fill="#9A9A95" class="txt" font-size="10">/h</text>
+
+    <text x="166" y="106" text-anchor="middle" class="txt" font-size="16">
+      <tspan fill="#9A9A95" font-size="10">LP </tspan><tspan fill="#F5F5F2" class="num">20.1</tspan><tspan fill="#9A9A95" font-size="11">  /  </tspan><tspan fill="#9A9A95" font-size="10">AVG </tspan><tspan fill="#F5F5F2" class="num">28.6</tspan>
+    </text>
+
+    <!-- P2 7-Segment Power Zone Bar (base y=139, Z6 Anaerobic active, NP under Z4) -->
+    <rect x="9" y="134" width="30" height="5" fill="#333336"/>
+    <rect x="42" y="134" width="30" height="5" fill="#333336"/>
+    <rect x="75" y="134" width="30" height="5" fill="#333336"/>
+    <rect x="108" y="134" width="30" height="5" fill="#333336"/>
+    <rect x="141" y="134" width="30" height="5" fill="#333336"/>
+    <rect x="174" y="124" width="30" height="15" fill="#C63A30"/>
+    <rect x="207" y="134" width="30" height="5" fill="#333336"/>
+    <!-- NP Triangle under Z4 -->
+    <polygon points="123,141 118,147 128,147" fill="#F5F5F2"/>
+
+    <!-- Power Hero (Z6 colored) + Fixed 3s / W at x=196 -->
+    <text x="123" y="206" text-anchor="middle" fill="#C63A30" class="num" font-size="64">362</text>
+    <text x="196" y="184" text-anchor="start" fill="#9A9A95" class="txt" font-size="12">3s</text>
+    <text x="196" y="202" text-anchor="start" fill="#9A9A95" class="num" font-size="17">W</text>
+
+    <!-- Power Secondary Row: NP / LP / W4 Low Reserve Badge -->
+    <rect x="163" y="216" width="56" height="20" rx="2" fill="#C63A30"/>
+    <text x="27" y="232" text-anchor="start" class="txt" font-size="16">
+      <tspan fill="#9A9A95" font-size="10">NP </tspan><tspan fill="#F5F5F2" class="num">231</tspan><tspan fill="#9A9A95" font-size="11">  /  </tspan><tspan fill="#9A9A95" font-size="10">LP </tspan><tspan fill="#F5F5F2" class="num">312</tspan><tspan fill="#9A9A95" font-size="11">  /  </tspan>
+    </text>
+    <text x="191" y="232" text-anchor="middle" class="txt" font-size="16">
+      <tspan fill="#FFFFFF" font-size="10">W' </tspan><tspan fill="#FFFFFF" class="num">16%</tspan>
+    </text>
+
+    <!-- HR x Cadence Band (Symmetric anchors) -->
+    <!-- Pulsing Bright Red Heart at x=28, cy=269 -->
+    <g fill="#F04A44">
+      <circle cx="24" cy="267" r="5"/>
+      <circle cx="32" cy="267" r="5"/>
+      <polygon points="19,268 37,268 28,278"/>
+    </g>
+    <text x="44" y="280" text-anchor="start" fill="#F5F5F2" class="num" font-size="30">181</text>
+
+    <!-- Rotating Crank at x=144, cy=269 (step 2) -->
+    <g stroke="#9A9A95" stroke-width="2" fill="none" stroke-linecap="round">
+      <circle cx="144" cy="269" r="5"/>
+      <circle cx="144" cy="269" r="1.5" fill="#9A9A95"/>
+      <line x1="144" y1="269" x2="149" y2="277"/>
+      <line x1="145" y1="277" x2="153" y2="277"/>
+    </g>
+    <text x="162" y="280" text-anchor="start" fill="#F5F5F2" class="num" font-size="30">92</text>
+
+    <!-- Bottom Distance / Ascent / Lap Bar -->
+    <text x="123" y="311" text-anchor="middle" class="txt" font-size="15">
+      <tspan fill="#F5F5F2">52.1km</tspan><tspan fill="#9A9A95">  /  </tspan><tspan fill="#F5F5F2" font-size="12">▲</tspan><tspan fill="#F5F5F2">1120m</tspan><tspan fill="#9A9A95">  /  </tspan><tspan fill="#F5F5F2">1.8km</tspan>
+    </text>
+  </g>
+</svg>
