@@ -8,9 +8,9 @@
 
 ## 界面模拟预览 / Preview (`v1.0`)
 
-| 白天模式（Day Mode） | 夜间模式 + W′ 低余额告警（Night Mode & W4 Alert） |
-| :---: | :---: |
-| ![VeloGlance v1.0 Day Mode](docs/assets/preview-day.svg) | ![VeloGlance v1.0 Night Mode](docs/assets/preview-night.svg) |
+<p align="center">
+  <img src="docs/assets/preview-simulator.png" alt="VeloGlance v1.0 Edge 540 Simulator Preview" width="340" />
+</p>
 
 ---
 
