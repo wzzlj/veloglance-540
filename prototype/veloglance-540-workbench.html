@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VeloGlance Edge 540 — 方向 C 交互式像素设计工作台</title>
+<style>
+  :root {
+    --bg: #ECEBE5;
+    --panel: #F7F6F2;
+    --panel-alt: #EFECE4;
+    --border: #D7D5CC;
+    --ink: #181816;
+    --sub: #616058;
+    --accent: #181816;
+    --danger: #C63A30;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+    padding: 24px 20px 48px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .topbar {
+    width: 100%;
+    max-width: 1180px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 14px;
+    margin-bottom: 22px;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .topbar h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .topbar p { font-size: 13px; color: var(--sub); margin-top: 4px; }
+  .pill-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    font-size: 11px; font-weight: 600;
+    padding: 4px 10px; border-radius: 4px;
+    background: #E1DFD6; color: #31302B;
+  }
+  .pill.solid { background: #181816; color: #F7F6F2; }
+
+  .layout {
+    width: 100%;
+    max-width: 1180px;
+    display: grid;
+    grid-template-columns: 1fr 370px;
+    gap: 24px;
+    align-items: start;
+  }
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+
+  /* Left Inspection Stage */
+  .stage-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px 22px 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .stage-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .btn-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: #FFFFFF;
+    color: var(--ink);
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+  button:hover { border-color: #9A988E; }
+  button.active { background: #181816; color: #FFFFFF; border-color: #181816; }
+  button.sim-on { background: #C63A30; color: #FFFFFF; border-color: #C63A30; }
+
+  .devices-area {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 32px;
+    flex-wrap: wrap;
+    padding: 12px 4px;
+    min-height: 440px;
+  }
+  .device-slot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .slot-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--sub);
+  }
+  .scale-host {
+    transform-origin: top center;
+    transition: transform 0.18s ease;
+  }
+
+  /* Edge 540 Matte Hardware Shell (Bezel excluded from 246x322 canvas) */
+  .edge540-shell {
+    position: relative;
+    width: 314px;
+    padding: 36px 34px 44px;
+    border-radius: 34px;
+    background: linear-gradient(160deg, #2C2E32 0%, #181A1D 54%, #101114 100%);
+    box-shadow:
+      0 24px 46px rgba(0, 0, 0, 0.22),
+      0 4px 10px rgba(0, 0, 0, 0.14),
+      inset 0 1px 1px rgba(255, 255, 255, 0.14),
+      inset 0 -2px 4px rgba(0, 0, 0, 0.65);
+  }
+  .hw-btn {
+    position: absolute;
+    background: #232529;
+    border: 1px solid #0C0D0F;
+    border-radius: 2px;
+  }
+  .hw-l1 { left: -4px; top: 82px; width: 4px; height: 28px; }
+  .hw-l2 { left: -4px; top: 158px; width: 4px; height: 34px; }
+  .hw-l3 { left: -4px; top: 214px; width: 4px; height: 34px; }
+  .hw-r1 { right: -4px; top: 108px; width: 4px; height: 36px; }
+  .hw-r2 { right: -4px; top: 186px; width: 4px; height: 36px; }
+  .edge540-bezel {
+    padding: 6px;
+    border-radius: 10px;
+    background: #0B0C0E;
+    box-shadow: inset 0 1px 3px rgba(0,0,0,0.8);
+  }
+  .edge540-wordmark {
+    text-align: center;
+    margin-top: 14px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.28em;
+    color: #6B7078;
+    user-select: none;
+  }
+
+  /* 60-80cm Riding Glance Miniature */
+  .glance-frame {
+    transform: scale(0.55);
+    transform-origin: top center;
+    margin-bottom: -144px;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 4px solid #1C1D20;
+    box-shadow: 0 10px 24px rgba(0,0,0,0.18);
+  }
+
+  /* =========================================================
+     STRICT 246 x 322 px CANVAS — DIRECTION C (EDITORIAL COCKPIT)
+     ========================================================= */
+  .screen {
+    position: relative;
+    width: 246px;
+    height: 322px;
+    overflow: hidden;
+    background: #F6F6F0;
+    color: #111111;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+    --bg: #F6F6F0;
+    --fg: #111111;
+    --muted: #66665E;
+    --track: #D4D4CE;
+    --w4-bg: #C63A30;
+    --w4-fg: #FFFFFF;
+  }
+  .screen.night {
+    background: #0A0A0B;
+    color: #F4F4EF;
+    --bg: #0A0A0B;
+    --fg: #F4F4EF;
+    --muted: #8E8E87;
+    --track: #2C2D30;
+    --w4-bg: #DA4237;
+    --w4-fg: #FFFFFF;
+  }
+
+  /* Band 1: Top Time Bar (0..22, h=22) */
+  .band-top {
+    position: absolute;
+    left: 0; top: 0; width: 246px; height: 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 9px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .clock-now { color: var(--muted); }
+  .ride-time { color: var(--fg); font-weight: 700; }
+
+  /* Band 2: Speed x Grade (22..116, h=94) */
+  .band-speed {
+    position: absolute;
+    left: 0; top: 22px; width: 246px; height: 94px;
+  }
+  .d3-svg {
+    position: absolute;
+    left: 0; top: 3px; width: 246px; height: 14px;
+    display: block;
+  }
+  .grade-group {
+    position: absolute;
+    left: 9px; top: 26px; width: 70px; height: 60px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+  .grade-slash-svg { width: 42px; height: 26px; overflow: visible; margin-left: 2px; }
+  .grade-val {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1;
+    margin-top: 6px;
+    color: var(--fg);
+  }
+  .grade-val.muted { color: var(--muted); }
+  .speed-group {
+    position: absolute;
+    right: 9px; top: 22px;
+    text-align: right;
+  }
+  .speed-main-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 3px;
+  }
+  .speed-num {
+    font-size: 38px;
+    font-weight: 700;
+    line-height: 0.96;
+    letter-spacing: -0.03em;
+    color: var(--fg);
+  }
+  .speed-unit {
+    font-size: 9px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .speed-avg {
+    margin-top: 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+    line-height: 1;
+  }
+  .speed-avg strong {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--fg);
+    margin-left: 3px;
+  }
+
+  /* Band 3: Power x NP x W'bal (116..232, h=116) */
+  .band-power {
+    position: absolute;
+    left: 0; top: 116px; width: 246px; height: 116px;
+  }
+  .p2-svg {
+    position: absolute;
+    left: 0; top: 0; width: 246px; height: 28px;
+    display: block;
+  }
+  .power-hero {
+    position: absolute;
+    left: 0; top: 30px; width: 246px; height: 54px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 3px;
+  }
+  .power-num {
+    font-size: 56px;
+    font-weight: 700;
+    line-height: 0.88;
+    letter-spacing: -0.03em;
+    color: var(--fg);
+  }
+  .power-unit-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin-left: 5px;
+    margin-bottom: 2px;
+    line-height: 1;
+  }
+  .power-3s {
+    font-size: 9px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 3px;
+  }
+  .power-unit {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .power-sub-row {
+    position: absolute;
+    left: 9px; right: 9px; bottom: 4px;
+    height: 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .np-item { display: flex; align-items: baseline; gap: 4px; }
+  .sub-lbl { font-size: 10px; font-weight: 700; color: var(--muted); letter-spacing: 0.04em; }
+  .sub-num { font-size: 16px; font-weight: 700; line-height: 1; color: var(--fg); }
+  .wprime-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 3px 6px 2px;
+    border-radius: 2px;
+  }
+  .wprime-item.low { background: var(--w4-bg); }
+  .wprime-item.low .sub-lbl,
+  .wprime-item.low .sub-num { color: var(--w4-fg); }
+
+  /* Band 4: HR x Cadence (232..296, h=64) */
+  .band-hrcad {
+    position: absolute;
+    left: 0; top: 232px; width: 246px; height: 64px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 18px;
+  }
+  .hc-group {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+  .hc-icon {
+    width: 14px; height: 14px;
+    color: var(--muted);
+    align-self: center;
+    margin-right: 2px;
+  }
+  .hc-num {
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+  }
+  .hc-unit {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+  }
+
+  /* Band 5: Bottom Distance x Ascent (296..322, h=26) */
+  .band-bottom {
+    position: absolute;
+    left: 0; top: 296px; width: 246px; height: 26px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 9px;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--fg);
+  }
+  .band-bottom .u {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-left: 2px;
+  }
+
+  /* Pixel Budget Debug Overlay (toggleable) */
+  .grid-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: none;
+    z-index: 10;
+  }
+  .grid-overlay.visible { display: block; }
+
+  /* Right Controls Sidebar */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .panel-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .panel-title span { font-size: 11px; font-weight: 600; color: var(--sub); }
+  .slider-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .slider-row {
+    display: grid;
+    grid-template-columns: 76px 1fr 56px;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .slider-row label { color: var(--sub); font-weight: 600; }
+  .slider-row input[type="range"] { width: 100%; accent-color: #181816; }
+  .slider-row .val { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .telemetry-readout {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 11px;
+    color: var(--sub);
+    line-height: 1.65;
+    font-variant-numeric: tabular-nums;
+  }
+  .telemetry-readout strong { color: var(--ink); }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <h1>VeloGlance Edge 540 — 方向 C 交互式像素设计工作台</h1>
+      <p>瑞士排印与呼吸留白（Editorial Cockpit）· 严格 246 × 322 px 画布 · 实时模拟 2% FTP 迟滞与 20%/25% W′bal 迟滞</p>
+    </div>
+    <div class="pill-row">
+      <span class="pill solid">已定稿方向 C</span>
+      <span class="pill">246 × 322 px</span>
+      <span class="pill">228 px 双条对称</span>
+      <span class="pill">D3 单色+刻度帽</span>
+      <span class="pill">HC1 纯排印</span>
+    </div>
+  </div>
+
+  <div class="layout">
+    <!-- Left Stage -->
+    <div class="stage-card">
+      <div class="stage-toolbar">
+        <div class="btn-row">
+          <button id="btnDay" class="active" onclick="setTheme('day')">日间强光</button>
+          <button id="btnNight" onclick="setTheme('night')">夜间背光</button>
+          <button id="btnDual" onclick="toggleDual()">日/夜双机对照</button>
+        </div>
+        <div class="btn-row">
+          <button id="btnS1" class="active" onclick="setScale(1)">1:1 原尺寸</button>
+          <button id="btnS15" onclick="setScale(1.35)">1.35× 检视</button>
+          <button id="btnGrid" onclick="toggleGrid()">像素预算参考线</button>
+          <button id="btnSim" onclick="toggleSim()">▶ 实时骑行模拟</button>
+        </div>
+      </div>
+
+      <div class="devices-area">
+        <div class="device-slot">
+          <div class="slot-label" id="mainSlotLabel">Edge 540 主机（严格 246 × 322 px）</div>
+          <div class="scale-host" id="scaleHost">
+            <div class="edge540-shell">
+              <div class="hw-btn hw-l1"></div>
+              <div class="hw-btn hw-l2"></div>
+              <div class="hw-btn hw-l3"></div>
+              <div class="hw-btn hw-r1"></div>
+              <div class="hw-btn hw-r2"></div>
+              <div class="edge540-bezel">
+                <div class="screen" id="screenMain"></div>
+              </div>
+              <div class="edge540-wordmark">EDGE 540</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="device-slot" id="dualSlot" style="display:none;">
+          <div class="slot-label" id="dualSlotLabel">夜间对照机（同步渲染）</div>
+          <div class="edge540-shell">
+            <div class="edge540-bezel">
+              <div class="screen night" id="screenDual"></div>
+            </div>
+            <div class="edge540-wordmark">EDGE 540</div>
+          </div>
+        </div>
+
+        <div class="device-slot" id="glanceSlot">
+          <div class="slot-label">≈ 60–80 cm 骑行远距一瞥（0.55×）</div>
+          <div class="glance-frame">
+            <div class="screen" id="screenMini"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="telemetry-readout" id="stateSummary"></div>
+    </div>
+
+    <!-- Right Controls -->
+    <div class="sidebar">
+      <div class="panel">
+        <div class="panel-title">场景预设与极限边界校验 <span>v0.9 验收清单</span></div>
+        <div class="btn-row" id="presetBtns">
+          <button class="active" onclick="applyPreset('climb', this)">默认爬坡 (Z4)</button>
+          <button onclick="applyPreset('attack', this)">超 CP 追击 (W4 触发)</button>
+          <button onclick="applyPreset('recover', this)">W′ 恢复 23% (迟滞保持)</button>
+          <button onclick="applyPreset('neutral', this)">平路中性区 (&lt;0.5)</button>
+          <button onclick="applyPreset('descent', this)">下坡滑行 (0W / 负坡)</button>
+          <button onclick="applyPreset('extreme', this)">极限位数防重叠</button>
+          <button onclick="applyPreset('lost', this)">断连 / 暂停 (--)</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">实时遥测滑块 <span>拖动观察迟滞与状态切换</span></div>
+        <div class="slider-grid">
+          <div class="slider-row">
+            <label>3s 功率</label>
+            <input type="range" id="slPower" min="0" max="600" value="245" oninput="onSlider()">
+            <span class="val" id="outPower">245 W</span>
+          </div>
+          <div class="slider-row">
+            <label>FTP 基准</label>
+            <input type="range" id="slFtp" min="150" max="400" value="245" oninput="onSlider()">
+            <span class="val" id="outFtp">245 W</span>
+          </div>
+          <div class="slider-row">
+            <label>全程 NP</label>
+            <input type="range" id="slNp" min="0" max="400" value="178" oninput="onSlider()">
+            <span class="val" id="outNp">178 W</span>
+          </div>
+          <div class="slider-row">
+            <label>W′bal 储备</label>
+            <input type="range" id="slWp" min="0" max="100" value="62" oninput="onSlider()">
+            <span class="val" id="outWp">62%</span>
+          </div>
+          <div class="slider-row">
+            <label>即时速度</label>
+            <input type="range" id="slSpeed" min="0" max="80" step="0.1" value="18.5" oninput="onSlider()">
+            <span class="val" id="outSpeed">18.5</span>
+          </div>
+          <div class="slider-row">
+            <label>全程 AVG</label>
+            <input type="range" id="slAvg" min="10" max="50" step="0.1" value="30.2" oninput="onSlider()">
+            <span class="val" id="outAvg">30.2</span>
+          </div>
+          <div class="slider-row">
+            <label>当前坡度</label>
+            <input type="range" id="slGrade" min="-15" max="15" step="0.1" value="6.5" oninput="onSlider()">
+            <span class="val" id="outGrade">6.5%</span>
+          </div>
+          <div class="slider-row">
+            <label>即时心率</label>
+            <input type="range" id="slHr" min="60" max="205" value="158" oninput="onSlider()">
+            <span class="val" id="outHr">158</span>
+          </div>
+          <div class="slider-row">
+            <label>即时踏频</label>
+            <input type="range" id="slCad" min="0" max="135" value="75" oninput="onSlider()">
+            <span class="val" id="outCad">75</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">方向 C 验收微调开关 <span>默认锁定方向 C</span></div>
+        <div class="btn-row">
+          <button id="hc1Btn" class="active" onclick="setHcMode('HC1')">HC1 纯数字+单位</button>
+          <button id="hc2Btn" onclick="setHcMode('HC2')">HC2 纯图标</button>
+          <button id="hc3Btn" onclick="setHcMode('HC3')">HC3 图标+单位</button>
+        </div>
+        <div class="btn-row">
+          <button id="btn3s" class="active" onclick="toggle3s()">显示 3s 标识：开</button>
+          <button id="btnCap" class="active" onclick="toggleCap()">D3 末端刻度帽：开</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const ZONES = ['#888888','#367DB5','#348545','#BD8C13','#D77522','#C63A30','#813E86'];
+const ZONE_NAMES = ['—','Z1 恢复','Z2 耐力','Z3 节奏','Z4 阈值','Z5 VO₂','Z6 无氧','Z7 神经肌肉'];
+
+const state = {
+  theme: 'day',
+  dual: false,
+  scale: 1,
+  showGrid: false,
+  hcMode: 'HC1',
+  show3s: true,
+  showEndCap: true,
+  simTimer: null,
+  simTick: 0,
+
+  // Telemetry values
+  clock: '14:28',
+  ride: '2:14:08',
+  ftp: 245,
+  power: 245,
+  np: 178,
+  wp: 62,
+  w4Low: false,
+  curZone: 4,
+  speed: 18.5,
+  avg: 30.2,
+  grade: 6.5,
+  hr: 158,
+  cad: 75,
+  dist: '78.6',
+  asc: '1280',
+  showD3: true
+};
+
+const PRESETS = {
+  climb:   { clock:'14:28', ride:'2:14:08', power:245, np:178, wp:62,  w4Low:false, speed:18.5, avg:30.2, grade:6.5,  hr:158, cad:75,  dist:'78.6',  asc:'1280', showD3:true },
+  attack:  { clock:'14:36', ride:'2:22:41', power:335, np:194, wp:18,  w4Low:true,  speed:34.8, avg:30.4, grade:3.2,  hr:179, cad:92,  dist:'82.4',  asc:'1412', showD3:true },
+  recover: { clock:'14:38', ride:'2:24:10', power:172, np:193, wp:23,  w4Low:true,  speed:31.5, avg:30.4, grade:0.8,  hr:166, cad:84,  dist:'83.2',  asc:'1420', showD3:true },
+  neutral: { clock:'14:42', ride:'2:28:19', power:192, np:191, wp:48,  w4Low:false, speed:30.6, avg:30.4, grade:0.1,  hr:148, cad:86,  dist:'85.4',  asc:'1422', showD3:true },
+  descent: { clock:'14:49', ride:'2:35:12', power:0,   np:189, wp:54,  w4Low:false, speed:64.2, avg:31.8, grade:-8.5, hr:124, cad:0,   dist:'91.2',  asc:'1412', showD3:true },
+  extreme: { clock:'23:59', ride:'12:34:56',power:1999,np:285, wp:100, w4Low:false, speed:100.0,avg:42.8, grade:-12.5,hr:198, cad:128, dist:'248.6', asc:'4850', showD3:true },
+  lost:    { clock:'15:02', ride:'2:48:00', power:null,np:178, wp:null,w4Low:false, speed:null, avg:30.2, grade:null, hr:null,cad:null,dist:'94.0',  asc:'1412', showD3:false }
+};
+
+function resolveZoneRaw(watts, ftp) {
+  if (watts === null || watts <= 0 || !ftp) return 0;
+  const r = watts / ftp;
+  if (r <= 0.55) return 1;
+  if (r <= 0.75) return 2;
+  if (r <= 0.90) return 3;
+  if (r <= 1.05) return 4;
+  if (r <= 1.20) return 5;
+  if (r <= 1.50) return 6;
+  return 7;
+}
+
+function resolveZoneHyst(watts, ftp, prev) {
+  const raw = resolveZoneRaw(watts, ftp);
+  if (prev === 0 || raw === prev || !ftp || watts === null || watts <= 0) return raw;
+  const bounds = [0, 0.55, 0.75, 0.90, 1.05, 1.20, 1.50];
+  const r = watts / ftp;
+  const h = 0.02;
+  if (raw > prev && prev >= 1 && prev <= 6 && r < bounds[prev] + h) return prev;
+  if (raw < prev && prev >= 2 && prev <= 7 && r > bounds[prev - 1] - h) return prev;
+  return raw;
+}
+
+function updateW4Hysteresis(wp) {
+  if (wp === null) { state.w4Low = false; return; }
+  if (!state.w4Low && wp <= 20) state.w4Low = true;
+  else if (state.w4Low && wp >= 25) state.w4Low = false;
+}
+
+function syncSliders() {
+  if (state.power !== null) document.getElementById('slPower').value = Math.min(600, state.power);
+  document.getElementById('outPower').textContent = state.power !== null ? `${state.power} W` : '--';
+  document.getElementById('slFtp').value = state.ftp;
+  document.getElementById('outFtp').textContent = `${state.ftp} W`;
+  if (state.np !== null) document.getElementById('slNp').value = state.np;
+  document.getElementById('outNp').textContent = state.np !== null ? `${state.np} W` : '--';
+  if (state.wp !== null) document.getElementById('slWp').value = state.wp;
+  document.getElementById('outWp').textContent = state.wp !== null ? `${state.wp}%` : '--';
+  if (state.speed !== null) document.getElementById('slSpeed').value = Math.min(80, state.speed);
+  document.getElementById('outSpeed').textContent = state.speed !== null ? state.speed.toFixed(1) : '--.-';
+  if (state.avg !== null) document.getElementById('slAvg').value = state.avg;
+  document.getElementById('outAvg').textContent = state.avg !== null ? state.avg.toFixed(1) : '--.-';
+  if (state.grade !== null) document.getElementById('slGrade').value = state.grade;
+  document.getElementById('outGrade').textContent = state.grade !== null ? `${state.grade.toFixed(1)}%` : '--%';
+  if (state.hr !== null) document.getElementById('slHr').value = state.hr;
+  document.getElementById('outHr').textContent = state.hr !== null ? state.hr : '--';
+  if (state.cad !== null) document.getElementById('slCad').value = state.cad;
+  document.getElementById('outCad').textContent = state.cad !== null ? state.cad : '--';
+}
+
+function onSlider() {
+  stopSim();
+  state.power = parseInt(document.getElementById('slPower').value, 10);
+  state.ftp = parseInt(document.getElementById('slFtp').value, 10);
+  state.np = parseInt(document.getElementById('slNp').value, 10);
+  state.wp = parseInt(document.getElementById('slWp').value, 10);
+  state.speed = parseFloat(document.getElementById('slSpeed').value);
+  state.avg = parseFloat(document.getElementById('slAvg').value);
+  state.grade = parseFloat(document.getElementById('slGrade').value);
+  state.hr = parseInt(document.getElementById('slHr').value, 10);
+  state.cad = parseInt(document.getElementById('slCad').value, 10);
+  state.showD3 = true;
+  state.curZone = resolveZoneHyst(state.power, state.ftp, state.curZone);
+  updateW4Hysteresis(state.wp);
+  document.querySelectorAll('#presetBtns button').forEach(b => b.classList.remove('active'));
+  syncSliders();
+  render();
+}
+
+function applyPreset(key, btn) {
+  stopSim();
+  const p = PRESETS[key];
+  Object.assign(state, p);
+  state.curZone = resolveZoneRaw(state.power, state.ftp);
+  document.querySelectorAll('#presetBtns button').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  syncSliders();
+  render();
+}
+
+function setTheme(t) {
+  state.theme = t;
+  document.getElementById('btnDay').classList.toggle('active', t === 'day');
+  document.getElementById('btnNight').classList.toggle('active', t === 'night');
+  document.getElementById('dualSlotLabel').textContent = t === 'day' ? '夜间对照机（同步渲染）' : '日间对照机（同步渲染）';
+  render();
+}
+
+function toggleDual() {
+  state.dual = !state.dual;
+  document.getElementById('btnDual').classList.toggle('active', state.dual);
+  document.getElementById('dualSlot').style.display = state.dual ? 'flex' : 'none';
+  document.getElementById('glanceSlot').style.display = state.dual ? 'none' : 'flex';
+  render();
+}
+
+function setScale(s) {
+  state.scale = s;
+  document.getElementById('scaleHost').style.transform = `scale(${s})`;
+  document.getElementById('scaleHost').style.marginBottom = s > 1 ? '145px' : '0px';
+  document.getElementById('btnS1').classList.toggle('active', s === 1);
+  document.getElementById('btnS15').classList.toggle('active', s > 1);
+  document.getElementById('mainSlotLabel').textContent = s === 1
+    ? 'Edge 540 主机（严格 246 × 322 px）'
+    : `Edge 540 主机（${s}× 像素细节检视）`;
+}
+
+function toggleGrid() {
+  state.showGrid = !state.showGrid;
+  document.getElementById('btnGrid').classList.toggle('active', state.showGrid);
+  render();
+}
+
+function setHcMode(m) {
+  state.hcMode = m;
+  ['HC1','HC2','HC3'].forEach(k => document.getElementById(k.toLowerCase() + 'Btn').classList.toggle('active', k === m));
+  render();
+}
+
+function toggle3s() {
+  state.show3s = !state.show3s;
+  const b = document.getElementById('btn3s');
+  b.classList.toggle('active', state.show3s);
+  b.textContent = `显示 3s 标识：${state.show3s ? '开' : '关'}`;
+  render();
+}
+
+function toggleCap() {
+  state.showEndCap = !state.showEndCap;
+  const b = document.getElementById('btnCap');
+  b.classList.toggle('active', state.showEndCap);
+  b.textContent = `D3 末端刻度帽：${state.showEndCap ? '开' : '关'}`;
+  render();
+}
+
+function stopSim() {
+  if (state.simTimer) {
+    clearInterval(state.simTimer);
+    state.simTimer = null;
+    const b = document.getElementById('btnSim');
+    b.classList.remove('sim-on');
+    b.textContent = '▶ 实时骑行模拟';
+  }
+}
+
+function toggleSim() {
+  if (state.simTimer) { stopSim(); return; }
+  const b = document.getElementById('btnSim');
+  b.classList.add('sim-on');
+  b.textContent = '■ 停止模拟';
+  state.simTick = 0;
+  state.power = 260;
+  state.wp = 28;
+  state.w4Low = false;
+  state.showD3 = true;
+
+  state.simTimer = setInterval(() => {
+    state.simTick += 1;
+    // 0..10s: Hard attack above CP (drains W' below 20% -> triggers W4)
+    // 11..24s: Crest & recover below CP (recovers W' past 25% -> releases W4)
+    const phase = state.simTick % 26;
+    if (phase < 11) {
+      state.power = 325 + Math.round(Math.sin(phase) * 18);
+      state.grade = +(5.5 + phase * 0.25).toFixed(1);
+      state.speed = +(22.5 - phase * 0.35).toFixed(1);
+      state.hr = Math.min(184, 166 + phase * 2);
+      state.cad = 88 - Math.round(phase * 0.6);
+      state.wp = Math.max(12, state.wp - 2);
+    } else if (phase < 20) {
+      state.power = 155 + Math.round(Math.cos(phase) * 12);
+      state.grade = +Math.max(-3.5, 4.0 - (phase - 11) * 0.9).toFixed(1);
+      state.speed = +(26.0 + (phase - 11) * 1.8).toFixed(1);
+      state.hr = Math.max(146, state.hr - 2);
+      state.cad = 82;
+      state.wp = Math.min(100, state.wp + 2);
+    } else {
+      state.power = 0;
+      state.grade = -6.8;
+      state.speed = 54.6;
+      state.hr = Math.max(132, state.hr - 2);
+      state.cad = 0;
+      state.wp = Math.min(100, state.wp + 2);
+    }
+    state.curZone = resolveZoneHyst(state.power, state.ftp, state.curZone);
+    updateW4Hysteresis(state.wp);
+    syncSliders();
+    render();
+  }, 850);
+}
+
+function buildOverlaySvg() {
+  return `
+    <svg class="grid-overlay ${state.showGrid ? 'visible' : ''}" viewBox="0 0 246 322">
+      <line x1="9" y1="0" x2="9" y2="322" stroke="#E04338" stroke-width="0.7" stroke-dasharray="2 2"/>
+      <line x1="123" y1="0" x2="123" y2="322" stroke="#367DB5" stroke-width="0.7" stroke-dasharray="3 2"/>
+      <line x1="237" y1="0" x2="237" y2="322" stroke="#E04338" stroke-width="0.7" stroke-dasharray="2 2"/>
+      <line x1="0" y1="22" x2="246" y2="22" stroke="#348545" stroke-width="0.7"/>
+      <line x1="0" y1="116" x2="246" y2="116" stroke="#348545" stroke-width="0.7"/>
+      <line x1="0" y1="161" x2="246" y2="161" stroke="#367DB5" stroke-width="0.7" stroke-dasharray="3 2"/>
+      <line x1="0" y1="232" x2="246" y2="232" stroke="#348545" stroke-width="0.7"/>
+      <line x1="0" y1="296" x2="246" y2="296" stroke="#348545" stroke-width="0.7"/>
+    </svg>`;
+}
+
+function buildScreenHtml(isNight) {
+  const fg = isNight ? '#F4F4EF' : '#111111';
+  const track = isNight ? '#2C2D30' : '#D4D4CE';
+
+  // D3: 4px monochrome hairline + optional end-cap tick (2x10)
+  let d3 = `<rect x="9" y="5" width="228" height="4" fill="${track}"/>`;
+  if (state.showD3 && state.speed !== null && state.avg !== null) {
+    const delta = state.speed - state.avg;
+    if (Math.abs(delta) >= 0.5) {
+      const clamped = Math.max(-5, Math.min(5, delta));
+      const len = Math.round((Math.abs(clamped) / 5) * 113);
+      const x = clamped < 0 ? (122 - len) : 124;
+      d3 += `<rect x="${x}" y="5" width="${len}" height="4" fill="${fg}"/>`;
+      if (state.showEndCap) {
+        const capX = clamped < 0 ? (122 - len) : (124 + len - 2);
+        d3 += `<rect x="${capX}" y="2" width="2" height="10" fill="${fg}"/>`;
+      }
+    }
+  }
+  d3 += `<rect x="122" y="1" width="2" height="12" fill="${fg}"/>`;
+
+  // Dynamic Grade Slash
+  let slash = `<line x1="-12" y1="0" x2="12" y2="0" stroke="${track}" stroke-width="2" stroke-dasharray="3 3"/>`;
+  if (state.grade !== null) {
+    const deg = -(Math.max(-12, Math.min(12, state.grade)) / 12) * 32;
+    slash = `<line x1="-17" y1="0" x2="17" y2="0" stroke="${fg}" stroke-width="3" stroke-linecap="square" transform="rotate(${deg})"/>`;
+  }
+
+  // P2 7-Segment bar (7*30 + 6*3 = 228, x=9..237)
+  const npZ = resolveZoneRaw(state.np, state.ftp);
+  let p2 = '';
+  for (let i = 0; i < 7; i++) {
+    const segX = 9 + i * 33;
+    const active = state.curZone === (i + 1);
+    const h = active ? 15 : 5;
+    p2 += `<rect x="${segX}" y="${18 - h}" width="30" height="${h}" fill="${active ? ZONES[i] : track}"/>`;
+    if (npZ === (i + 1)) {
+      const cx = segX + 15;
+      p2 += `<polygon points="${cx},20 ${cx - 4.5},26 ${cx + 4.5},26" fill="${fg}"/>`;
+    }
+  }
+
+  // HR & Cadence (HC1 default, HC2/HC3 for verification)
+  const heartSvg = `<svg class="hc-icon" viewBox="0 0 16 16" fill="currentColor"><path d="M8 14.2S1.5 9.8 1.5 5.2C1.5 3.1 3.1 1.6 5.1 1.6c1.2 0 2.3.6 2.9 1.6.6-1 1.7-1.6 2.9-1.6 2 0 3.6 1.5 3.6 3.6 0 4.6-6.5 9-6.5 9z"/></svg>`;
+  const crankSvg = `<svg class="hc-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><line x1="8" y1="8" x2="12.5" y2="3.5"/></svg>`;
+  const showIcon = state.hcMode === 'HC2' || state.hcMode === 'HC3';
+  const showUnit = state.hcMode === 'HC1' || state.hcMode === 'HC3';
+
+  const lowCls = (state.w4Low && state.wp !== null) ? ' low' : '';
+
+  return `
+    <div class="band-top">
+      <span class="clock-now">${state.clock}</span>
+      <span class="ride-time">${state.ride}</span>
+    </div>
+    <div class="band-speed">
+      <svg class="d3-svg" viewBox="0 0 246 14">${d3}</svg>
+      <div class="grade-group">
+        <svg class="grade-slash-svg" viewBox="-21 -13 42 26">${slash}</svg>
+        <div class="grade-val ${state.grade === null ? 'muted' : ''}">${state.grade !== null ? state.grade.toFixed(1) + '%' : '--%'}</div>
+      </div>
+      <div class="speed-group">
+        <div class="speed-main-row">
+          <span class="speed-num">${state.speed !== null ? state.speed.toFixed(1) : '--.-'}</span>
+          <span class="speed-unit">km/h</span>
+        </div>
+        <div class="speed-avg">AVG <strong>${state.avg !== null ? state.avg.toFixed(1) : '--.-'}</strong></div>
+      </div>
+    </div>
+    <div class="band-power">
+      <svg class="p2-svg" viewBox="0 0 246 28">${p2}</svg>
+      <div class="power-hero">
+        <span class="power-num">${state.power !== null ? state.power : '--'}</span>
+        <div class="power-unit-wrap">
+          ${state.show3s ? '<span class="power-3s">3s</span>' : ''}
+          <span class="power-unit">W</span>
+        </div>
+      </div>
+      <div class="power-sub-row">
+        <div class="np-item"><span class="sub-lbl">NP</span><span class="sub-num">${state.np !== null ? state.np : '--'}</span></div>
+        <div class="wprime-item${lowCls}"><span class="sub-lbl">W′</span><span class="sub-num">${state.wp !== null ? state.wp + '%' : '--'}</span></div>
+      </div>
+    </div>
+    <div class="band-hrcad">
+      <div class="hc-group">
+        ${showIcon ? heartSvg : ''}
+        <span class="hc-num">${state.hr !== null ? state.hr : '--'}</span>
+        ${showUnit ? '<span class="hc-unit">BPM</span>' : ''}
+      </div>
+      <div class="hc-group">
+        ${showIcon ? crankSvg : ''}
+        <span class="hc-num">${state.cad !== null ? state.cad : '--'}</span>
+        ${showUnit ? '<span class="hc-unit">RPM</span>' : ''}
+      </div>
+    </div>
+    <div class="band-bottom">
+      <span>${state.dist}<span class="u">km</span></span>
+      <span>${state.asc}<span class="u">m</span></span>
+    </div>
+    ${buildOverlaySvg()}
+  `;
+}
+
+function render() {
+  const isNight = state.theme === 'night';
+  const mainEl = document.getElementById('screenMain');
+  const miniEl = document.getElementById('screenMini');
+  const dualEl = document.getElementById('screenDual');
+
+  mainEl.classList.toggle('night', isNight);
+  miniEl.classList.toggle('night', isNight);
+  dualEl.classList.toggle('night', !isNight);
+
+  const mainHtml = buildScreenHtml(isNight);
+  mainEl.innerHTML = mainHtml;
+  miniEl.innerHTML = mainHtml;
+  if (state.dual) {
+    dualEl.innerHTML = buildScreenHtml(!isNight);
+  }
+
+  // Telemetry state readout
+  const deltaStr = (state.showD3 && state.speed !== null && state.avg !== null)
+    ? `${(state.speed - state.avg) >= 0 ? '+' : ''}${(state.speed - state.avg).toFixed(1)} km/h`
+    : '隐藏';
+  const npZ = resolveZoneRaw(state.np, state.ftp);
+  document.getElementById('stateSummary').innerHTML =
+    `<strong>当前引擎状态：</strong>功率区间 <strong>${ZONE_NAMES[state.curZone]}</strong>（含 2% FTP 迟滞） · ` +
+    `NP 指针 <strong>${ZONE_NAMES[npZ]}</strong> · ` +
+    `D3 速度偏差 <strong>${deltaStr}</strong> · ` +
+    `W4 低储备强调 <strong>${state.w4Low ? '激活（≤20% 触发，需 ≥25% 解除）' : '常态'}</strong>`;
+}
+
+syncSliders();
+render();
+</script>
+</body>
+</html>

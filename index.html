@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>VeloGlance — Garmin Edge 540 1:1 像素模拟器 (246×322)</title>
+<style>
+  :root {
+    --bg: #111317;
+    --panel: #1a1d24;
+    --panel-border: #2a2f3a;
+    --text: #e8ecf1;
+    --muted: #8b95a5;
+    --accent: #3b82f6;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 20px 40px;
+  }
+  header {
+    width: 100%;
+    max-width: 980px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 22px;
+    border-bottom: 1px solid var(--panel-border);
+    padding-bottom: 12px;
+  }
+  header h1 {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+  }
+  header span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .workspace {
+    width: 100%;
+    max-width: 980px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 32px;
+    align-items: start;
+  }
+
+  /* Edge 540 机身外壳 */
+  .device-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  .edge540-body {
+    position: relative;
+    background: linear-gradient(145deg, #2b2e34 0%, #1c1e22 55%, #15171a 100%);
+    border-radius: 34px 34px 42px 42px;
+    padding: 28px 22px 44px;
+    box-shadow:
+      0 24px 60px rgba(0, 0, 0, 0.65),
+      inset 0 1px 1px rgba(255, 255, 255, 0.14),
+      inset 0 -2px 6px rgba(0, 0, 0, 0.7);
+    border: 1px solid #353942;
+  }
+  /* 机身左侧 3 颗物理按键 */
+  .btn-side {
+    position: absolute;
+    background: #23262c;
+    border: 1px solid #3c404a;
+    border-radius: 3px;
+  }
+  .btn-l1 { left: -5px; top: 62px; width: 5px; height: 28px; }
+  .btn-l2 { left: -5px; top: 175px; width: 5px; height: 34px; }
+  .btn-l3 { left: -5px; top: 224px; width: 5px; height: 34px; }
+  /* 机身右侧 2 颗物理按键 */
+  .btn-r1 { right: -5px; top: 106px; width: 5px; height: 34px; }
+  .btn-r2 { right: -5px; top: 156px; width: 5px; height: 34px; }
+
+  .edge540-bezel {
+    background: #0a0b0d;
+    border-radius: 10px;
+    padding: 12px 10px 18px;
+    box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.9);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .screen-wrap {
+    position: relative;
+    border-radius: 3px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+    line-height: 0;
+  }
+  canvas#screen {
+    display: block;
+    image-rendering: pixelated;
+  }
+  .garmin-mark {
+    margin-top: 12px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 3.5px;
+    color: #5b606b;
+    user-select: none;
+  }
+  .bottom-buttons {
+    position: absolute;
+    bottom: 11px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 54px;
+  }
+  .bottom-pill {
+    width: 34px;
+    height: 10px;
+    border-radius: 5px;
+    background: #23262c;
+    border: 1px solid #3a3e48;
+  }
+  .scale-bar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* 控制面板 */
+  .controls {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 14px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .section-title {
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  button {
+    background: #242933;
+    color: var(--text);
+    border: 1px solid #353c4a;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  button:hover {
+    background: #2e3442;
+    border-color: #4b5568;
+  }
+  button.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  .sliders {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 18px;
+  }
+  .slider-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .slider-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .slider-head span:first-child { color: var(--muted); }
+  .slider-head span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .meta-notes {
+    font-size: 12px;
+    line-height: 1.65;
+    color: var(--muted);
+    background: #14171d;
+    border: 1px solid #252a34;
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .meta-notes strong { color: var(--text); font-weight: 600; }
+  @media (max-width: 820px) {
+    .workspace { grid-template-columns: 1fr; justify-items: center; }
+    .controls { width: 100%; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>VeloGlance · Garmin Edge 540 1:1 像素模拟器</h1>
+    <span>246 × 322 px · 64-Color MIP Palette · v0.7 审核版</span>
+  </header>
+
+  <div class="workspace">
+    <div class="device-stage">
+      <div class="edge540-body">
+        <div class="btn-side btn-l1"></div>
+        <div class="btn-side btn-l2"></div>
+        <div class="btn-side btn-l3"></div>
+        <div class="btn-side btn-r1"></div>
+        <div class="btn-side btn-r2"></div>
+
+        <div class="edge540-bezel">
+          <div class="screen-wrap">
+            <canvas id="screen" width="246" height="322"></canvas>
+          </div>
+          <div class="garmin-mark">GARMIN</div>
+        </div>
+
+        <div class="bottom-buttons">
+          <div class="bottom-pill"></div>
+          <div class="bottom-pill"></div>
+        </div>
+      </div>
+
+      <div class="scale-bar">
+        <span>显示倍率：</span>
+        <button id="scale1" onclick="setScale(1)">1× (真实 246×322)</button>
+        <button id="scale15" class="active" onclick="setScale(1.5)">1.5×</button>
+        <button id="scale2" onclick="setScale(2)">2×</button>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div>
+        <div class="section-title">骑行场景预设</div>
+        <div class="btn-row">
+          <button id="p-climb" class="active" onclick="applyPreset('climb')">爬坡（档案示例）</button>
+          <button id="p-flat" onclick="applyPreset('flat')">平路巡航</button>
+          <button id="p-sprint" onclick="applyPreset('sprint')">高瓦冲刺 (4位数)</button>
+          <button id="p-descent" onclick="applyPreset('descent')">下坡滑行 (0W)</button>
+          <button id="p-pause" onclick="applyPreset('pause')">暂停 / 断连态</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">显示模式与检查工具</div>
+        <div class="btn-row">
+          <button id="t-day" class="active" onclick="setTheme('day')">日间 MIP (白底黑字)</button>
+          <button id="t-night" onclick="setTheme('night')">夜间高对比 (黑底白字)</button>
+          <button id="t-grid" onclick="toggleGrid()">显示布局参考线</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">实时参数调节</div>
+        <div class="sliders">
+          <div class="slider-item">
+            <div class="slider-head"><span>3s 功率 (W)</span><span id="v-power">245</span></div>
+            <input type="range" id="s-power" min="0" max="1400" step="5" value="245" oninput="syncFromSliders()" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-head"><span>全程 NP (W)</span><span id="v-np">178</span></div>
+            <input type="range" id="s-np" min="0" max="400" step="1" value="178" oninput="syncFromSliders()" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-head"><span>即时速度 (km/h)</span><span id="v-speed">18.5</span></div>
+            <input type="range" id="s-speed" min="0" max="75" step="0.1" value="18.5" oninput="syncFromSliders()" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-head"><span>全程均速 AVG (km/h)</span><span id="v-avg">30.2</span></div>
+            <input type="range" id="s-avg" min="10" max="50" step="0.1" value="30.2" oninput="syncFromSliders()" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-head"><span>当前坡度 (%)</span><span id="v-grade">6.5</span></div>
+            <input type="range" id="s-grade" min="-15" max="18" step="0.1" value="6.5" oninput="syncFromSliders()" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-head"><span>心率 (bpm)</span><span id="v-hr">158</span></div>
+            <input type="range" id="s-hr" min="50" max="205" step="1" value="158" oninput="syncFromSliders()" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-head"><span>踏频 (rpm)</span><span id="v-cad">75</span></div>
+            <input type="range" id="s-cad" min="0" max="135" step="1" value="75" oninput="syncFromSliders()" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-head"><span>FTP 基准 (W)</span><span id="v-ftp">245</span></div>
+            <input type="range" id="s-ftp" min="120" max="420" step="5" value="245" oninput="syncFromSliders()" />
+          </div>
+        </div>
+      </div>
+
+      <div class="meta-notes">
+        <strong>本版已按审核意见更新：</strong><br />
+        1. 顶部状态栏承载 <strong>当前时间（左）</strong> 与 <strong>骑行时间（右）</strong>。<br />
+        2. <strong>移除扭矩</strong>，心率与踏频成对称轻量次级行，视觉更纯净。<br />
+        3. 底部为 <strong>距离（左）</strong> × <strong>总爬升 ↗（右）</strong>，与左上坡度斜杆形成即时/累计呼应。<br />
+        4. 严格采用 Edge 540 <strong>64 色 MIP 原生高反差调色板</strong>、坡度非线性角度映射与 D3 饱和端帽提示。
+      </div>
+    </div>
+  </div>
+
+<script>
+const W = 246;
+const H = 322;
+const MARGIN_X = 9;
+const CONTENT_W = W - MARGIN_X * 2; // 228 px
+
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+
+// Edge 540 64-color MIP 原生调色板
+const PALETTES = {
+  day: {
+    bg: '#FFFFFF',
+    fg: '#000000',
+    sub: '#555555',
+    muted: '#AAAAAA',
+    barTrack: '#AAAAAA',
+    barFill: '#000000',
+    zones: [
+      '#555555', // Z1 恢复
+      '#0055AA', // Z2 耐力
+      '#00AA00', // Z3 节奏
+      '#FFAA00', // Z4 阈值
+      '#FF5500', // Z5 VO2 Max
+      '#FF0000', // Z6 无氧
+      '#AA00AA', // Z7 神经肌肉
+    ]
+  },
+  night: {
+    bg: '#000000',
+    fg: '#FFFFFF',
+    sub: '#AAAAAA',
+    muted: '#555555',
+    barTrack: '#555555',
+    barFill: '#FFFFFF',
+    zones: [
+      '#AAAAAA', // Z1
+      '#00AAFF', // Z2
+      '#00FF00', // Z3
+      '#FFFF00', // Z4
+      '#FFAA00', // Z5
+      '#FF5555', // Z6
+      '#FF55FF', // Z7
+    ]
+  }
+};
+
+const state = {
+  theme: 'day',
+  showGrid: false,
+  scale: 1.5,
+  clock: '08:42',
+  rideTime: '1:42',
+  power: 245,
+  np: 178,
+  ftp: 245,
+  speed: 18.5,
+  avgSpeed: 30.2,
+  grade: 6.5,
+  hr: 158,
+  cadence: 75,
+  distance: 52.4,
+  ascent: 840,
+  paused: false,
+  missingSensors: false
+};
+
+const PRESETS = {
+  climb: {
+    clock: '08:42', rideTime: '1:42',
+    power: 245, np: 178, ftp: 245,
+    speed: 18.5, avgSpeed: 30.2, grade: 6.5,
+    hr: 158, cadence: 75, distance: 52.4, ascent: 840,
+    paused: false, missingSensors: false
+  },
+  flat: {
+    clock: '09:15', rideTime: '2:15',
+    power: 172, np: 180, ftp: 245,
+    speed: 32.8, avgSpeed: 30.2, grade: 0.2,
+    hr: 138, cadence: 90, distance: 68.5, ascent: 865,
+    paused: false, missingSensors: false
+  },
+  sprint: {
+    clock: '09:40', rideTime: '2:40',
+    power: 1185, np: 206, ftp: 245,
+    speed: 48.6, avgSpeed: 31.4, grade: -0.8,
+    hr: 186, cadence: 112, distance: 81.2, ascent: 910,
+    paused: false, missingSensors: false
+  },
+  descent: {
+    clock: '10:02', rideTime: '3:02',
+    power: 0, np: 198, ftp: 245,
+    speed: 56.2, avgSpeed: 32.1, grade: -7.4,
+    hr: 122, cadence: 0, distance: 93.8, ascent: 1120,
+    paused: false, missingSensors: false
+  },
+  pause: {
+    clock: '10:18', rideTime: '3:12',
+    power: null, np: 198, ftp: 245,
+    speed: 0.0, avgSpeed: 32.1, grade: null,
+    hr: 104, cadence: null, distance: 96.4, ascent: 1120,
+    paused: true, missingSensors: true
+  }
+};
+
+function getPowerZone(watts, ftp) {
+  if (watts === null || watts <= 0 || !ftp) return 0; // 0 = 无激活段
+  const r = watts / ftp;
+  if (r <= 0.55) return 1;
+  if (r <= 0.75) return 2;
+  if (r <= 0.90) return 3;
+  if (r <= 1.05) return 4;
+  if (r <= 1.20) return 5;
+  if (r <= 1.50) return 6;
+  return 7;
+}
+
+// 坡度非线性视觉映射：±0.5% 平路死区，±1% 即有清晰倾角，±10% 封顶至 ±38°
+function gradeToAngleRad(grade) {
+  if (Math.abs(grade) < 0.5) return 0;
+  const sign = grade > 0 ? 1 : -1;
+  const absG = Math.min(Math.abs(grade), 10.0);
+  // 轻度幂函数增强缓坡辨识度
+  const norm = Math.pow((absG - 0.5) / 9.5, 0.72);
+  const deg = 5 + norm * 33; // 5° ~ 38°
+  return -sign * (deg * Math.PI / 180); // Canvas y向下，上坡需逆时针旋转
+}
+
+function drawHeart(x, y, size, color) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  const topCurveHeight = size * 0.3;
+  ctx.moveTo(x, y + topCurveHeight);
+  ctx.bezierCurveTo(x, y, x - size / 2, y, x - size / 2, y + topCurveHeight);
+  ctx.bezierCurveTo(x - size / 2, y + (size + topCurveHeight) / 2, x, y + (size + topCurveHeight) / 1.15, x, y + size);
+  ctx.bezierCurveTo(x, y + (size + topCurveHeight) / 1.15, x + size / 2, y + (size + topCurveHeight) / 2, x + size / 2, y + topCurveHeight);
+  ctx.bezierCurveTo(x + size / 2, y, x, y, x, y + topCurveHeight);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawAscentArrow(x, y, size, color) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'square';
+  ctx.lineJoin = 'miter';
+  ctx.beginPath();
+  ctx.moveTo(x, y + size);
+  ctx.lineTo(x + size, y);
+  ctx.moveTo(x + size - 5, y);
+  ctx.lineTo(x + size, y);
+  ctx.lineTo(x + size, y + 5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function render() {
+  const pal = PALETTES[state.theme];
+  ctx.fillStyle = pal.bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const fontCond = '"DIN Condensed", "Barlow Condensed", "Arial Narrow", "Helvetica Neue", sans-serif';
+  const fontMono = '"SF Mono", "Menlo", "Consolas", monospace';
+  const fontSys = '-apple-system, "SF Pro Text", "Helvetica Neue", sans-serif';
+
+  // =========================================================
+  // TOP STATUS BAR (y = 4 .. 22): 当前时间 (左) × 骑行时间 (右)
+  // =========================================================
+  ctx.fillStyle = pal.sub;
+  ctx.font = `600 13px ${fontSys}`;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillText(state.clock, MARGIN_X, 5);
+
+  ctx.textAlign = 'right';
+  const timeText = state.paused ? `❚❚ ${state.rideTime}` : state.rideTime;
+  ctx.fillText(timeText, W - MARGIN_X, 5);
+
+  // =========================================================
+  // BAND 1: 速度 D3 × 动态坡度斜杆 (y = 30 .. 120, h = 90)
+  // =========================================================
+  // 左侧：动态坡度斜杆 + 坡度数字
+  const slashCx = 42;
+  const slashCy = 54;
+  if (state.grade !== null) {
+    const angle = gradeToAngleRad(state.grade);
+    const halfLen = 19;
+    const dx = Math.cos(angle) * halfLen;
+    const dy = Math.sin(angle) * halfLen;
+
+    ctx.save();
+    ctx.strokeStyle = pal.fg;
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(slashCx - dx, slashCy - dy);
+    ctx.lineTo(slashCx + dx, slashCy + dy);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 坡度数字
+  ctx.fillStyle = pal.fg;
+  ctx.font = `700 22px ${fontCond}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'center';
+  const gradeStr = state.grade === null
+    ? '--%'
+    : (state.grade < 0 ? `${state.grade.toFixed(1)}%` : `${Math.abs(state.grade).toFixed(1)}%`);
+  ctx.fillText(gradeStr, slashCx, 98);
+
+  // 右侧上方：即时速度 (44 px 视觉高度)
+  ctx.fillStyle = pal.fg;
+  ctx.font = `700 54px ${fontCond}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'right';
+  const speedStr = state.missingSensors && state.speed === null
+    ? '--.-'
+    : state.speed.toFixed(1);
+  ctx.fillText(speedStr, W - MARGIN_X, 76);
+
+  // 右侧中下方：AVG 均速
+  const avgY = 100;
+  ctx.fillStyle = pal.fg;
+  ctx.font = `700 22px ${fontCond}`;
+  ctx.textAlign = 'right';
+  const avgStr = state.avgSpeed.toFixed(1);
+  ctx.fillText(avgStr, W - MARGIN_X, avgY);
+
+  const avgNumW = ctx.measureText(avgStr).width;
+  ctx.fillStyle = pal.sub;
+  ctx.font = `700 10px ${fontSys}`;
+  ctx.fillText('AVG', W - MARGIN_X - avgNumW - 5, avgY - 1);
+
+  // 右侧底部：局部双向偏差条 D3 (x=97..237, w=140, center=167)
+  const barX = 97;
+  const barW = 140;
+  const barY = 110;
+  const barH = 5;
+  const barCx = barX + barW / 2; // 167
+
+  if (!state.paused && state.speed !== null && state.avgSpeed !== null) {
+    // 底轨
+    ctx.fillStyle = pal.barTrack;
+    ctx.fillRect(barX, barY, barW, barH);
+
+    // 偏差计算 (±5.0 km/h 满量程；±0.5 km/h 中性区不画延伸条)
+    const diff = state.speed - state.avgSpeed;
+    const maxDiff = 5.0;
+    const halfW = barW / 2;
+
+    if (Math.abs(diff) >= 0.5) {
+      const clamped = Math.max(-maxDiff, Math.min(maxDiff, diff));
+      const fillLen = Math.round((Math.abs(clamped) / maxDiff) * halfW);
+      ctx.fillStyle = pal.barFill;
+      if (clamped < 0) {
+        ctx.fillRect(barCx - fillLen, barY, fillLen, barH);
+        // 饱和端帽提示
+        if (diff <= -maxDiff) {
+          ctx.fillStyle = pal.bg;
+          ctx.fillRect(barX + 3, barY, 2, barH);
+        }
+      } else {
+        ctx.fillRect(barCx, barY, fillLen, barH);
+        if (diff >= maxDiff) {
+          ctx.fillStyle = pal.bg;
+          ctx.fillRect(barX + barW - 5, barY, 2, barH);
+        }
+      }
+    }
+
+    // 中心基准竖线
+    ctx.fillStyle = pal.fg;
+    ctx.fillRect(barCx - 1, barY - 3, 2, barH + 6);
+  }
+
+  // =========================================================
+  // BAND 2: 功率 P2 (y = 134 .. 216, h = 82)
+  // =========================================================
+  const segCount = 7;
+  const segW = 30;
+  const segGap = 3;
+  const lampBottomY = 150;
+  const activeZone = state.paused ? 0 : getPowerZone(state.power, state.ftp);
+  const npZone = getPowerZone(state.np, state.ftp);
+
+  for (let i = 1; i <= segCount; i++) {
+    const sx = MARGIN_X + (i - 1) * (segW + segGap);
+    const isActive = (i === activeZone);
+    const sh = isActive ? 16 : 6;
+    ctx.fillStyle = isActive ? pal.zones[i - 1] : pal.muted;
+    ctx.fillRect(sx, lampBottomY - sh, segW, sh);
+  }
+
+  // NP 区间小三角指针
+  if (npZone >= 1 && npZone <= 7) {
+    const ptrCx = MARGIN_X + (npZone - 1) * (segW + segGap) + segW / 2;
+    const ptrTopY = lampBottomY + 3;
+    ctx.fillStyle = pal.fg;
+    ctx.beginPath();
+    ctx.moveTo(ptrCx, ptrTopY);
+    ctx.lineTo(ptrCx - 4.5, ptrTopY + 6);
+    ctx.lineTo(ptrCx + 4.5, ptrTopY + 6);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // 功率主数字（左对齐固定锚点，全屏最大 48 px 视觉高度）
+  const pwrBaselineY = 212;
+  ctx.fillStyle = pal.fg;
+  ctx.font = `700 60px ${fontCond}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  const pwrStr = state.power === null ? '--' : String(state.power);
+  ctx.fillText(pwrStr, MARGIN_X, pwrBaselineY);
+
+  // 右侧 NP 标识 + 数值
+  ctx.fillStyle = pal.sub;
+  ctx.font = `700 11px ${fontSys}`;
+  ctx.textAlign = 'right';
+  ctx.fillText('NP', W - MARGIN_X, 180);
+
+  ctx.fillStyle = pal.fg;
+  ctx.font = `700 30px ${fontCond}`;
+  ctx.fillText(state.np === null ? '--' : String(state.np), W - MARGIN_X, pwrBaselineY);
+
+  // =========================================================
+  // BAND 3: 心率 (H1) × 踏频 (纯数字，无扭矩) (y = 232 .. 270)
+  // =========================================================
+  const band3BaselineY = 264;
+
+  // 左：心率图标 + 数字
+  drawHeart(MARGIN_X + 6, band3BaselineY - 17, 11, pal.sub);
+  ctx.fillStyle = pal.fg;
+  ctx.font = `700 34px ${fontCond}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillText(state.hr === null ? '--' : String(state.hr), MARGIN_X + 17, band3BaselineY);
+
+  // 右：踏频数字 + 极简小 rpm 角标
+  ctx.fillStyle = pal.sub;
+  ctx.font = `600 10px ${fontSys}`;
+  ctx.textAlign = 'right';
+  ctx.fillText('rpm', W - MARGIN_X, band3BaselineY - 1);
+
+  const rpmLabelW = ctx.measureText('rpm').width;
+  ctx.fillStyle = pal.fg;
+  ctx.font = `700 34px ${fontCond}`;
+  ctx.fillText(state.cadence === null ? '--' : String(state.cadence), W - MARGIN_X - rpmLabelW - 3, band3BaselineY);
+
+  // =========================================================
+  // BAND 4: 骑行进程区 (距离 × 总爬升) (y = 286 .. 314)
+  // =========================================================
+  const band4BaselineY = 310;
+
+  // 左：距离
+  ctx.fillStyle = pal.fg;
+  ctx.font = `700 24px ${fontCond}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  const distStr = state.distance.toFixed(1);
+  ctx.fillText(distStr, MARGIN_X, band4BaselineY);
+  const distW = ctx.measureText(distStr).width;
+
+  ctx.fillStyle = pal.sub;
+  ctx.font = `600 11px ${fontSys}`;
+  ctx.fillText('km', MARGIN_X + distW + 3, band4BaselineY - 1);
+
+  // 右：总爬升 (↗ 840m)
+  ctx.fillStyle = pal.sub;
+  ctx.font = `600 11px ${fontSys}`;
+  ctx.textAlign = 'right';
+  ctx.fillText('m', W - MARGIN_X, band4BaselineY - 1);
+  const mW = ctx.measureText('m').width;
+
+  ctx.fillStyle = pal.fg;
+  ctx.font = `700 24px ${fontCond}`;
+  const ascStr = String(state.ascent);
+  ctx.fillText(ascStr, W - MARGIN_X - mW - 2, band4BaselineY);
+  const ascW = ctx.measureText(ascStr).width;
+
+  drawAscentArrow(W - MARGIN_X - mW - 2 - ascW - 15, band4BaselineY - 14, 10, pal.sub);
+
+  // =========================================================
+  // 可选：像素与分组参考线
+  // =========================================================
+  if (state.showGrid) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(59, 130, 246, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    // 左右 9px 边界
+    ctx.beginPath();
+    ctx.moveTo(MARGIN_X + 0.5, 0); ctx.lineTo(MARGIN_X + 0.5, H);
+    ctx.moveTo(W - MARGIN_X - 0.5, 0); ctx.lineTo(W - MARGIN_X - 0.5, H);
+    ctx.stroke();
+
+    // 五个水平带框
+    ctx.setLineDash([]);
+    const bands = [
+      [4, 18, 'Status 18px'],
+      [30, 90, 'Speed×Grade 90px'],
+      [134, 82, 'Power P2 82px'],
+      [232, 38, 'HR×Cad 38px'],
+      [286, 28, 'Dist×Asc 28px']
+    ];
+    ctx.font = `600 8px ${fontMono}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    bands.forEach(([y, h, label]) => {
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+      ctx.strokeRect(MARGIN_X + 0.5, y + 0.5, CONTENT_W - 1, h - 1);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+      ctx.fillText(label, MARGIN_X + 2, y + 1);
+    });
+    ctx.restore();
+  }
+}
+
+function setScale(s) {
+  state.scale = s;
+  canvas.style.width = `${Math.round(W * s)}px`;
+  canvas.style.height = `${Math.round(H * s)}px`;
+  document.getElementById('scale1').classList.toggle('active', s === 1);
+  document.getElementById('scale15').classList.toggle('active', s === 1.5);
+  document.getElementById('scale2').classList.toggle('active', s === 2);
+}
+
+function setTheme(t) {
+  state.theme = t;
+  document.getElementById('t-day').classList.toggle('active', t === 'day');
+  document.getElementById('t-night').classList.toggle('active', t === 'night');
+  render();
+}
+
+function toggleGrid() {
+  state.showGrid = !state.showGrid;
+  document.getElementById('t-grid').classList.toggle('active', state.showGrid);
+  render();
+}
+
+function applyPreset(name) {
+  Object.assign(state, PRESETS[name]);
+  ['climb', 'flat', 'sprint', 'descent', 'pause'].forEach(k => {
+    document.getElementById(`p-${k}`).classList.toggle('active', k === name);
+  });
+  syncSlidersFromState();
+  render();
+}
+
+function syncSlidersFromState() {
+  const setVal = (id, val, fmt) => {
+    const el = document.getElementById(`s-${id}`);
+    const vEl = document.getElementById(`v-${id}`);
+    if (val === null) {
+      vEl.textContent = '--';
+    } else {
+      el.value = val;
+      vEl.textContent = fmt ? fmt(val) : val;
+    }
+  };
+  setVal('power', state.power);
+  setVal('np', state.np);
+  setVal('speed', state.speed, v => v.toFixed(1));
+  setVal('avg', state.avgSpeed, v => v.toFixed(1));
+  setVal('grade', state.grade, v => v.toFixed(1));
+  setVal('hr', state.hr);
+  setVal('cad', state.cadence);
+  setVal('ftp', state.ftp);
+}
+
+function syncFromSliders() {
+  state.paused = false;
+  state.missingSensors = false;
+  state.power = Number(document.getElementById('s-power').value);
+  state.np = Number(document.getElementById('s-np').value);
+  state.speed = Number(document.getElementById('s-speed').value);
+  state.avgSpeed = Number(document.getElementById('s-avg').value);
+  state.grade = Number(document.getElementById('s-grade').value);
+  state.hr = Number(document.getElementById('s-hr').value);
+  state.cadence = Number(document.getElementById('s-cad').value);
+  state.ftp = Number(document.getElementById('s-ftp').value);
+
+  ['climb', 'flat', 'sprint', 'descent', 'pause'].forEach(k => {
+    document.getElementById(`p-${k}`).classList.remove('active');
+  });
+  syncSlidersFromState();
+  render();
+}
+
+setScale(1.5);
+syncSlidersFromState();
+render();
+</script>
+</body>
+</html>

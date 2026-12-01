@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VeloGlance 540 — 方向 C：瑞士排印与呼吸留白（Editorial Cockpit）</title>
+<style>
+  :root {
+    --stage-bg: #EFEEE8;
+    --stage-panel: #F8F7F3;
+    --stage-border: #D9D7CE;
+    --stage-ink: #191917;
+    --stage-sub: #63625B;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    background: var(--stage-bg);
+    color: var(--stage-ink);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 20px 44px;
+  }
+  .header {
+    width: 100%;
+    max-width: 960px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    border-bottom: 1px solid var(--stage-border);
+    padding-bottom: 14px;
+    margin-bottom: 24px;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .header h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .header p { font-size: 13px; color: var(--stage-sub); margin-top: 4px; }
+  .tag-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 4px;
+    background: #E2E0D7;
+    color: #35342F;
+  }
+  .workspace {
+    width: 100%;
+    max-width: 960px;
+    display: grid;
+    grid-template-columns: 1fr 310px;
+    gap: 28px;
+    align-items: start;
+  }
+  @media (max-width: 820px) {
+    .workspace { grid-template-columns: 1fr; }
+  }
+  .stage {
+    background: var(--stage-panel);
+    border: 1px solid var(--stage-border);
+    border-radius: 14px;
+    padding: 28px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+  }
+  .stage-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 32px;
+    flex-wrap: wrap;
+  }
+  .glance-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .glance-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--stage-sub);
+  }
+  .glance-mini {
+    transform: scale(0.55);
+    transform-origin: top center;
+    margin-bottom: -144px;
+    border-radius: 6px;
+    overflow: hidden;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.16);
+    border: 3px solid #1C1D20;
+  }
+
+  .edge540-shell {
+    position: relative;
+    width: 314px;
+    padding: 36px 34px 44px;
+    border-radius: 34px;
+    background: linear-gradient(160deg, #2D2F33 0%, #191B1E 54%, #111215 100%);
+    box-shadow:
+      0 22px 44px rgba(0, 0, 0, 0.22),
+      inset 0 1px 1px rgba(255, 255, 255, 0.14);
+  }
+  .edge540-inner-bezel {
+    padding: 6px;
+    border-radius: 10px;
+    background: #0C0D0F;
+  }
+  .edge540-brand {
+    text-align: center;
+    margin-top: 14px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.28em;
+    color: #6B7078;
+  }
+
+  /* STRICT 246 x 322 px CANVAS — EDITORIAL COCKPIT */
+  .screen {
+    position: relative;
+    width: 246px;
+    height: 322px;
+    overflow: hidden;
+    background: #F6F6F0;
+    color: #111111;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+    --bg: #F6F6F0;
+    --fg: #111111;
+    --muted: #66665E;
+    --track: #D4D4CE;
+    --w4-bg: #C63A30;
+    --w4-fg: #FFFFFF;
+  }
+  .screen.night {
+    background: #0A0A0B;
+    color: #F4F4EF;
+    --bg: #0A0A0B;
+    --fg: #F4F4EF;
+    --muted: #8E8E87;
+    --track: #2C2D30;
+    --w4-bg: #DA4237;
+    --w4-fg: #FFFFFF;
+  }
+
+  /* Band 1: Top Time (0..22) */
+  .band-top {
+    position: absolute;
+    left: 0; top: 0; width: 246px; height: 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 9px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .clock-now { color: var(--muted); }
+  .ride-time { color: var(--fg); font-weight: 700; }
+
+  /* Band 2: Speed x Grade (22..116) */
+  .band-speed {
+    position: absolute;
+    left: 0; top: 22px; width: 246px; height: 94px;
+  }
+  .d3-svg {
+    position: absolute;
+    left: 0; top: 3px; width: 246px; height: 14px;
+    display: block;
+  }
+  .grade-group {
+    position: absolute;
+    left: 9px; top: 26px; width: 70px; height: 60px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+  .grade-slash-svg { width: 42px; height: 26px; overflow: visible; margin-left: 2px; }
+  .grade-val {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1;
+    margin-top: 6px;
+    color: var(--fg);
+  }
+  .grade-val.muted { color: var(--muted); }
+  .speed-group {
+    position: absolute;
+    right: 9px; top: 22px;
+    text-align: right;
+  }
+  .speed-main-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 3px;
+  }
+  .speed-num {
+    font-size: 38px;
+    font-weight: 700;
+    line-height: 0.96;
+    letter-spacing: -0.03em;
+    color: var(--fg);
+  }
+  .speed-unit {
+    font-size: 9px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .speed-avg {
+    margin-top: 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+    line-height: 1;
+  }
+  .speed-avg strong {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--fg);
+    margin-left: 3px;
+  }
+
+  /* Band 3: Power x NP x W'bal (116..232) */
+  .band-power {
+    position: absolute;
+    left: 0; top: 116px; width: 246px; height: 116px;
+  }
+  .p2-svg {
+    position: absolute;
+    left: 0; top: 0; width: 246px; height: 28px;
+    display: block;
+  }
+  .power-hero {
+    position: absolute;
+    left: 0; top: 30px; width: 246px; height: 54px;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+  }
+  .power-num {
+    font-size: 56px;
+    font-weight: 700;
+    line-height: 0.92;
+    letter-spacing: -0.03em;
+    color: var(--fg);
+  }
+  .power-unit {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-left: 5px;
+  }
+  .power-sub-row {
+    position: absolute;
+    left: 9px; right: 9px; bottom: 4px;
+    height: 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .np-item { display: flex; align-items: baseline; gap: 4px; }
+  .sub-lbl { font-size: 10px; font-weight: 700; color: var(--muted); letter-spacing: 0.04em; }
+  .sub-num { font-size: 16px; font-weight: 700; line-height: 1; color: var(--fg); }
+  .wprime-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 3px 6px 2px;
+    border-radius: 2px;
+  }
+  .wprime-item.low { background: var(--w4-bg); }
+  .wprime-item.low .sub-lbl,
+  .wprime-item.low .sub-num { color: var(--w4-fg); }
+
+  /* Band 4: HR x Cadence (232..296) — Direction C uses HC1 (Pure Number + Subtle Unit) */
+  .band-hrcad {
+    position: absolute;
+    left: 0; top: 232px; width: 246px; height: 64px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 18px;
+  }
+  .hc-group {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+  .hc-num {
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+  }
+  .hc-unit {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+  }
+
+  /* Band 5: Bottom Distance x Ascent (296..322) */
+  .band-bottom {
+    position: absolute;
+    left: 0; top: 296px; width: 246px; height: 26px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 9px;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--fg);
+  }
+  .band-bottom .u {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-left: 2px;
+  }
+
+  .panel {
+    background: var(--stage-panel);
+    border: 1px solid var(--stage-border);
+    border-radius: 14px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .panel h2 { font-size: 13px; font-weight: 700; margin-bottom: 8px; }
+  .btn-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 7px 11px;
+    border-radius: 7px;
+    border: 1px solid var(--stage-border);
+    background: #FFFFFF;
+    color: var(--stage-ink);
+    cursor: pointer;
+  }
+  button:hover { border-color: #9A988E; }
+  button.active { background: #191917; color: #FFFFFF; border-color: #191917; }
+  .spec-list { font-size: 12px; color: var(--stage-sub); line-height: 1.65; padding-left: 16px; }
+  .spec-list li strong { color: var(--stage-ink); }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>方向 C · 瑞士排印与呼吸留白（Editorial Cockpit）</h1>
+      <p>大字腔清晰无衬线 · D3 单色细锐条＋末端刻度帽 · 心率/踏频 HC1 纯数字＋单位 · 慷慨留白层级</p>
+    </div>
+    <div class="tag-row">
+      <span class="tag">246 × 322 px</span>
+      <span class="tag">D3 单色+刻度帽</span>
+      <span class="tag">HC1 纯排印</span>
+      <span class="tag">远距一瞥检视</span>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <div class="stage">
+      <div class="stage-row">
+        <div class="edge540-shell">
+          <div class="edge540-inner-bezel"><div class="screen" id="screenMain"></div></div>
+          <div class="edge540-brand">EDGE 540</div>
+        </div>
+        <div class="glance-box">
+          <div class="glance-label">≈ 60–80 cm 骑行远距一瞥模拟</div>
+          <div class="glance-mini"><div class="screen" id="screenMini"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div>
+        <h2>显示模式</h2>
+        <div class="btn-group">
+          <button id="btnDay" class="active" onclick="setTheme('day')">日间强光</button>
+          <button id="btnNight" onclick="setTheme('night')">夜间背光</button>
+        </div>
+      </div>
+
+      <div>
+        <h2>骑行场景与极限验证</h2>
+        <div class="btn-group" id="sceneBtns">
+          <button class="active" onclick="applyScene('climb', this)">默认爬坡 (Z4)</button>
+          <button onclick="applyScene('attack', this)">超 CP 追击 (W4 低储备)</button>
+          <button onclick="applyScene('descent', this)">下坡滑行 (0 W / 负坡)</button>
+          <button onclick="applyScene('extreme', this)">极限位数防重叠</button>
+          <button onclick="applyScene('lost', this)">断连 / 暂停 (--)</button>
+        </div>
+      </div>
+
+      <div>
+        <h2>方向 C 设计取舍</h2>
+        <ul class="spec-list">
+          <li><strong>大字腔防粘连</strong>：700 字重配合更开阔字腔，强光反射下 <code>6/8/9/0</code> 辨识更稳。</li>
+          <li><strong>D3 细条 + 刻度帽</strong>：4px 细条加 10px 末端竖线，纯单色但幅度终点极清晰。</li>
+          <li><strong>HC1 纯排印</strong>：不画小图标，用留白与字号级差组织心率与踏频。</li>
+          <li><strong>呼吸感留白</strong>：适度收紧次级字号，凸显中央主功率锚点。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+<script>
+const ZONES = ['#888888','#367DB5','#348545','#BD8C13','#D77522','#C63A30','#813E86'];
+const SCENES = {
+  climb:   { clock:'14:28', ride:'2:14:08', speed:18.5, avg:30.2, grade:6.5,  power:245, np:178, z:4, npZ:2, wp:62,  low:false, hr:158, cad:75,  dist:'78.6',  asc:'1280', showD3:true },
+  attack:  { clock:'14:36', ride:'2:22:41', speed:34.8, avg:30.4, grade:3.2,  power:335, np:194, z:6, npZ:3, wp:18,  low:true,  hr:179, cad:92,  dist:'82.4',  asc:'1412', showD3:true },
+  descent: { clock:'14:49', ride:'2:35:12', speed:64.2, avg:31.8, grade:-8.5, power:0,   np:189, z:0, npZ:3, wp:54,  low:false, hr:124, cad:0,   dist:'91.2',  asc:'1412', showD3:true },
+  extreme: { clock:'23:59', ride:'12:34:56',speed:100.0,avg:42.8, grade:-12.5,power:1999,np:285, z:7, npZ:5, wp:100, low:false, hr:198, cad:128, dist:'248.6', asc:'4850', showD3:true },
+  lost:    { clock:'15:02', ride:'2:48:00', speed:null, avg:30.2, grade:null, power:null,np:178, z:0, npZ:2, wp:null,low:false, hr:null,cad:null,dist:'94.0',  asc:'1412', showD3:false }
+};
+
+let currentTheme = 'day';
+let currentSceneKey = 'climb';
+
+function setTheme(t) {
+  currentTheme = t;
+  document.getElementById('screenMain').classList.toggle('night', t === 'night');
+  document.getElementById('screenMini').classList.toggle('night', t === 'night');
+  document.getElementById('btnDay').classList.toggle('active', t === 'day');
+  document.getElementById('btnNight').classList.toggle('active', t === 'night');
+  render();
+}
+
+function applyScene(key, btn) {
+  currentSceneKey = key;
+  document.querySelectorAll('#sceneBtns button').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  render();
+}
+
+function buildHtml(s, isNight) {
+  const fg = isNight ? '#F4F4EF' : '#111111';
+  const track = isNight ? '#2C2D30' : '#D4D4CE';
+
+  // D3: 4px hairline bar + end-cap tick
+  let d3 = `<rect x="9" y="5" width="228" height="4" fill="${track}"/>`;
+  if (s.showD3 && s.speed !== null && s.avg !== null) {
+    const delta = s.speed - s.avg;
+    if (Math.abs(delta) >= 0.5) {
+      const clamped = Math.max(-5, Math.min(5, delta));
+      const len = Math.round((Math.abs(clamped) / 5) * 113);
+      const x = clamped < 0 ? (122 - len) : 124;
+      const capX = clamped < 0 ? (122 - len) : (124 + len - 2);
+      d3 += `<rect x="${x}" y="5" width="${len}" height="4" fill="${fg}"/>`;
+      d3 += `<rect x="${capX}" y="2" width="2" height="10" fill="${fg}"/>`;
+    }
+  }
+  d3 += `<rect x="122" y="1" width="2" height="12" fill="${fg}"/>`;
+
+  let slash = `<line x1="-12" y1="0" x2="12" y2="0" stroke="${track}" stroke-width="2" stroke-dasharray="3 3"/>`;
+  if (s.grade !== null) {
+    const clamped = Math.max(-12, Math.min(12, s.grade));
+    const deg = -(clamped / 12) * 32;
+    slash = `<line x1="-17" y1="0" x2="17" y2="0" stroke="${fg}" stroke-width="3" stroke-linecap="square" transform="rotate(${deg})"/>`;
+  }
+
+  let p2 = '';
+  for (let i = 0; i < 7; i++) {
+    const segX = 9 + i * 33;
+    const active = s.z === (i + 1);
+    const h = active ? 15 : 5;
+    const y = 18 - h;
+    p2 += `<rect x="${segX}" y="${y}" width="30" height="${h}" fill="${active ? ZONES[i] : track}"/>`;
+    if (s.npZ === (i + 1)) {
+      const cx = segX + 15;
+      p2 += `<polygon points="${cx},20 ${cx-4.5},26 ${cx+4.5},26" fill="${fg}"/>`;
+    }
+  }
+
+  const lowCls = (s.low && s.wp !== null) ? ' low' : '';
+  return `
+    <div class="band-top">
+      <span class="clock-now">${s.clock}</span>
+      <span class="ride-time">${s.ride}</span>
+    </div>
+    <div class="band-speed">
+      <svg class="d3-svg" viewBox="0 0 246 14">${d3}</svg>
+      <div class="grade-group">
+        <svg class="grade-slash-svg" viewBox="-21 -13 42 26">${slash}</svg>
+        <div class="grade-val ${s.grade === null ? 'muted' : ''}">${s.grade !== null ? s.grade.toFixed(1) + '%' : '--%'}</div>
+      </div>
+      <div class="speed-group">
+        <div class="speed-main-row">
+          <span class="speed-num">${s.speed !== null ? s.speed.toFixed(1) : '--.-'}</span>
+          <span class="speed-unit">km/h</span>
+        </div>
+        <div class="speed-avg">AVG <strong>${s.avg !== null ? s.avg.toFixed(1) : '--.-'}</strong></div>
+      </div>
+    </div>
+    <div class="band-power">
+      <svg class="p2-svg" viewBox="0 0 246 28">${p2}</svg>
+      <div class="power-hero">
+        <span class="power-num">${s.power !== null ? s.power : '--'}</span>
+        <span class="power-unit">W</span>
+      </div>
+      <div class="power-sub-row">
+        <div class="np-item"><span class="sub-lbl">NP</span><span class="sub-num">${s.np !== null ? s.np : '--'}</span></div>
+        <div class="wprime-item${lowCls}"><span class="sub-lbl">W′</span><span class="sub-num">${s.wp !== null ? s.wp + '%' : '--'}</span></div>
+      </div>
+    </div>
+    <div class="band-hrcad">
+      <div class="hc-group">
+        <span class="hc-num">${s.hr !== null ? s.hr : '--'}</span>
+        <span class="hc-unit">BPM</span>
+      </div>
+      <div class="hc-group">
+        <span class="hc-num">${s.cad !== null ? s.cad : '--'}</span>
+        <span class="hc-unit">RPM</span>
+      </div>
+    </div>
+    <div class="band-bottom">
+      <span>${s.dist}<span class="u">km</span></span>
+      <span>${s.asc}<span class="u">m</span></span>
+    </div>
+  `;
+}
+
+function render() {
+  const s = SCENES[currentSceneKey];
+  const html = buildHtml(s, currentTheme === 'night');
+  document.getElementById('screenMain').innerHTML = html;
+  document.getElementById('screenMini').innerHTML = html;
+}
+
+render();
+</script>
+</body>
+</html>

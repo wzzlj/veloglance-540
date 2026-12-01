@@ -1,0 +1,16 @@
+# macOS
+.DS_Store
+._*
+
+# Garmin Connect IQ signing keys (NEVER commit)
+*.der
+*.key
+*.pem
+
+# Connect IQ intermediate build artifacts (keep compiled VeloGlance.prg deliverable)
+connectiq/bin/gen/
+connectiq/bin/mir/
+connectiq/bin/internal-mir/
+connectiq/bin/*.debug.xml
+connectiq/bin/*-test*
+connectiq/bin/*-settings.json
