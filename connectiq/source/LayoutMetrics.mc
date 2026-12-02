@@ -22,7 +22,7 @@ module LayoutMetrics {
     const D3_CAP_W = 2;
     const D3_CAP_H = 11;
     const D3_HALF_W = 113;
-    const D3_RANGE_KMH = 5.0;
+    const D3_RANGE_KMH = 10.0;
     const D3_NEUTRAL_KMH = 0.5;
     const D3_MIN_TIMER_MS = 60000;
 
@@ -37,26 +37,41 @@ module LayoutMetrics {
 
     // Day / Night high-contrast palette
     const DAY_BG = 0xF6F6F0;
-    const DAY_BAR_BG = 0xE5E5DF;   // Subtle light-gray header/footer status bar background
+    const DAY_BAR_BG = 0xE5E5DF;   // Subtle light-gray top status bar background
     const DAY_FG = 0x111111;
     const DAY_MUTED = 0x5A5A56;
-    const DAY_NOTCH_BG = 0x0A0A0B; // MacBook Pro style black notch extending from top bezel
-    const DAY_NOTCH_FG = 0xFFFFFF; // Crisp white clock text inside notch
-    const DAY_HEART = 0xD1342F;    // Crisp red heart icon
-    const DAY_SLASH = 0x989890;    // MIP-visible background grade slash behind black digits
+    const DAY_HEART = 0xD1342F;    // Crisp red heart icon (high contrast for white HR zone digit)
     const DAY_TRACK = 0xD0D0CA;
+    const DAY_D3_FAST = 0x2E8B46;  // Green pace bar right of 0 (faster than avg)
+    const DAY_D3_SLOW = 0xC63A30;  // Red pace bar left of 0 (slower than avg)
+
+    // ClimbPro-inspired semantic grade wedge colors (Day / Night)
+    const DAY_GRADE_FLAT  = 0x9A9A92; // |g| < 1%
+    const DAY_GRADE_DOWN  = 0x367DB5; // Downhill <= -1%
+    const DAY_GRADE_MILD  = 0x6A8D73; // Uphill 1..3%
+    const DAY_GRADE_MOD   = 0x348545; // Uphill 3..6% (Green)
+    const DAY_GRADE_STEEP = 0xD77522; // Uphill 6..9% (Orange)
+    const DAY_GRADE_HARD  = 0xC63A30; // Uphill 9..12% (Red)
+    const DAY_GRADE_EXTR  = 0x813E86; // Uphill >= 12% (Deep purple)
 
     const NIGHT_BG = 0x0A0A0B;
-    const NIGHT_BAR_BG = 0x1B1C20; // Subtle dark-gray header/footer status bar in night mode
+    const NIGHT_BAR_BG = 0x1B1C20; // Subtle dark-gray top status bar in night mode
     const NIGHT_FG = 0xF5F5F2;
     const NIGHT_MUTED = 0x9A9A95;
-    const NIGHT_NOTCH_BG = 0x050506; // Pure black notch contrasting cleanly against dark-gray top bar
-    const NIGHT_NOTCH_FG = 0xFFFFFF; // Crisp white clock text inside notch
     const NIGHT_HEART = 0xF04A44;  // Bright red heart icon in night mode
-    const NIGHT_SLASH = 0x484A52;  // Clearly visible background grade slash behind white digits
     const NIGHT_TRACK = 0x333336;
+    const NIGHT_D3_FAST = 0x3FB950; // Bright green pace bar right of 0 in night mode
+    const NIGHT_D3_SLOW = 0xF04A44; // Bright red pace bar left of 0 in night mode
+    const NIGHT_GRADE_FLAT  = 0x585A62;
+    const NIGHT_GRADE_DOWN  = 0x4FA3E3;
+    const NIGHT_GRADE_MILD  = 0x5E8C6A;
+    const NIGHT_GRADE_MOD   = 0x3FB950;
+    const NIGHT_GRADE_STEEP = 0xEB8B38;
+    const NIGHT_GRADE_HARD  = 0xF04A44;
+    const NIGHT_GRADE_EXTR  = 0xB266B8;
 
-    // W4 low-reserve alert badge
+    // White zone digit inside heart icon & W4 low-reserve alert badge
+    const HEART_TEXT = 0xFFFFFF;
     const W4_BG = 0xC63A30;
     const W4_FG = 0xFFFFFF;
 

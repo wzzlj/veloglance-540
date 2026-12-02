@@ -1,4 +1,5 @@
 project.manifest = manifest.xml
 project.typecheck = 2
 base.sourcePath = source
-base.resourcePath = resources;resources-zhs
+base.resourcePath = resources
+base.lang.zhs = resources-zhs

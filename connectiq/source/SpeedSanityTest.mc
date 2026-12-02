@@ -1,17 +1,41 @@
 import Toybox.Lang;
 import Toybox.Test;
+import Toybox.UserProfile;
 
 // Regression tests run inside the official Garmin Edge 540 Simulator VM (monkeyc -t / monkeydo -t)
 module SpeedSanityTest {
     (:test)
+    function testHrZonesSanityAndMonotonicGuard(logger as Test.Logger) as Boolean {
+        // Verify simulator's corrupt uninitialized biking array (z[4] > z[5]) is rejected and generic array is valid
+        var zGen = UserProfile.getHeartRateZones(UserProfile.HR_ZONE_SPORT_GENERIC);
+        if (zGen == null || zGen.size() < 6) {
+            logger.error("Expected generic HR zones from simulator");
+            return false;
+        }
+        for (var i = 0; i < 5; i += 1) {
+            if (zGen[i] >= zGen[i + 1]) {
+                logger.error("Expected strictly monotonic generic HR zones");
+                return false;
+            }
+        }
+        logger.debug("HR zones monotonic guard passed: zGen=" + zGen);
+        return true;
+    }
+    (:test)
     function testLapEngineRejectsStartupSpeedSpike(logger as Test.Logger) as Boolean {
         var lap = new LapEngine();
-        lap.update(50, 10.0, 500.0, 200, true);
+        // First tick seeds baseline (no synthetic 1s weight); spike on next tick must be rejected
+        lap.update(50, 10.0, 500.0, 200, 0, true);
+        if (lap.lapAvgSpeedKmh != null) {
+            logger.error("Expected seed tick to leave lapAvgSpeedKmh null");
+            return false;
+        }
+        lap.update(1050, 100.0, 500.0, 200, 0, true); // 90m/s spike -> rejected
         if (lap.lapAvgSpeedKmh != null) {
             logger.error("Expected spike to be rejected, got: " + (lap.lapAvgSpeedKmh as Float).toString());
             return false;
         }
-        lap.update(1050, 20.0, 10.0, 220, true);
+        lap.update(2050, 110.0, 10.0, 220, 2, true); // 10m in 1s = 36.0 km/h
         if (lap.lapAvgSpeedKmh == null || ((lap.lapAvgSpeedKmh as Float) - 36.0).abs() > 0.2) {
             logger.error("Expected ~36.0 km/h after valid sample");
             return false;
@@ -21,76 +45,96 @@ module SpeedSanityTest {
     }
 
     (:test)
-    function testLapResetWithFreshBoundary(logger as Test.Logger) as Boolean {
+    function testLapResetWithFreshAndNullBoundary(logger as Test.Logger) as Boolean {
         var lap = new LapEngine();
-        lap.update(1000, 100.0, 10.0, 250, true);
-        lap.update(2000, 110.0, 10.0, 250, true);
-        lap.markLap(2500, 115.0);
-        if (lap.lapAvgSpeedKmh != null || lap.lapAvgPower != null || lap.lapTimeSec != 0) {
+        lap.update(1000, 100.0, 10.0, 250, 10, true);
+        lap.update(2000, 110.0, 10.0, 250, 15, true);
+        // Sub-second lap mark with exact fresh boundary
+        lap.markLap(2500, 115.0, 18);
+        if (lap.lapAvgSpeedKmh != null || lap.lapAvgPower != null || lap.lapTimeSec != 0 || lap.lapAscentM != 0) {
             logger.error("Expected markLap() to reset lap metrics");
             return false;
         }
-        lap.update(3500, 125.0, 8.0, 180, true);
-        if (lap.lapAvgPower != 180 || lap.lapDistanceKm == null || ((lap.lapDistanceKm as Float) - 0.01).abs() > 0.002) {
-            logger.error("Expected fresh lap boundary distance 0.01 km & power 180");
+        lap.update(3000, 120.0, 10.0, 180, 23, true); // 5m in 0.5s = 36.0 km/h, +5m ascent
+        if (lap.lapAvgPower != 180 || lap.lapAscentM != 5 ||
+            lap.lapAvgSpeedKmh == null || ((lap.lapAvgSpeedKmh as Float) - 36.0).abs() > 0.2 ||
+            lap.lapDistanceKm == null || ((lap.lapDistanceKm as Float) - 0.005).abs() > 0.001) {
+            logger.error("Expected sub-second lap boundary 36km/h, 5m ascent & 180W");
             return false;
         }
-        logger.debug("Lap fresh boundary passed");
+        // Lap mark with null ascent/distance must NOT copy stale pre-lap values
+        lap.markLap(4000, null, null);
+        if (lap.lapAscentM != null || lap.lapDistanceKm != null) {
+            logger.error("Expected null lap boundary fields to stay null until first post-lap tick");
+            return false;
+        }
+        lap.update(5000, 130.0, 10.0, 200, 30, true);
+        if (lap.lapAscentM != 0) {
+            logger.error("Expected first valid post-lap tick to seed lapAscentM=0, got: " + lap.lapAscentM);
+            return false;
+        }
+        lap.update(6000, 140.0, 10.0, 200, 34, true);
+        if (lap.lapAscentM != 4) {
+            logger.error("Expected lapAscentM=4 after +4m climb, got: " + lap.lapAscentM);
+            return false;
+        }
+        logger.debug("Lap fresh & null boundary passed");
         return true;
     }
 
     (:test)
-    function testPowerRollbackAndZeroVsNull(logger as Test.Logger) as Boolean {
+    function testPowerTimeBucketsRollbackAndFtpRefresh(logger as Test.Logger) as Boolean {
         var pe = new PowerEngine(245, 3);
         pe.update(0, 1000, true);
         if (pe.displayPower != 0 || pe.currentZone != 0) {
             logger.error("Expected valid 0W to display 0 with zone 0");
             return false;
         }
-        pe.update(null, 2000, true);
+        // Same-tick null dropout MUST clear displayPower even when timerMs repeats
+        pe.update(null, 1000, true);
         if (pe.displayPower != null) {
-            logger.error("Expected null sensor to clear displayPower");
+            logger.error("Expected same-tick null sensor to clear displayPower");
             return false;
         }
-        // Time rollback (e.g. FIT seek) must NOT freeze power
-        pe.update(250, 5000, true);
+        // 2s-interval sampling should fill 30s NP in ~15 ticks (30 real seconds, not 60s)
+        for (var t = 1; t <= 16; t += 1) {
+            pe.update(300, t * 2000, true);
+        }
+        if (pe.normalizedPower != 300 || pe.currentZone != 6) {
+            logger.error("Expected 2s-bucketed NP=300 & Z6 (300/245=1.22), got NP=" + pe.normalizedPower + " Z=" + pe.currentZone);
+            return false;
+        }
+        // Raising FTP to 400W immediately drops currentZone from Z6 -> Z2 without waiting for compute()
+        pe.setConfig(400, 3);
+        if (pe.currentZone != 2) {
+            logger.error("Expected immediate zone refresh to Z2 after FTP=400, got: " + pe.currentZone);
+            return false;
+        }
+        // Time rollback must clear old NP and immediately recover live power
         pe.update(260, 2000, true);
-        if (pe.displayPower != 260) {
-            logger.error("Expected power to recover immediately after time rollback");
+        if (pe.displayPower != 260 || pe.normalizedPower != null) {
+            logger.error("Expected rollback to clear old NP and show fresh 260W");
             return false;
         }
-        // Window switch 3s -> 1s -> 3s clears short window
+        // Window switch 3s -> 1s clears short window
         pe.setConfig(245, 1);
         if (!pe.windowLabel.equals("1s") || pe.displayPower != null) {
             logger.error("Expected window switch to clear short buffer and set '1s'");
             return false;
         }
-        pe.setConfig(245, 3);
-        for (var t = 1; t <= 32; t += 1) {
-            pe.update(300, t * 1000, true);
-        }
-        if (pe.normalizedPower != 300) {
-            logger.error("Expected constant 300W NP == 300, got: " + pe.normalizedPower);
-            return false;
-        }
-        pe.resetAll();
-        if (pe.normalizedPower != null || pe.displayPower != null) {
-            logger.error("Expected resetAll() to clear NP & power");
-            return false;
-        }
-        logger.debug("Power rollback, 0W/null, and NP tests passed");
+        logger.debug("Power time-bucket, rollback & FTP refresh tests passed");
         return true;
     }
 
     (:test)
-    function testWPrimeDifferentialAndCpHold(logger as Test.Logger) as Boolean {
+    function testWPrimeDifferentialDisableAndRollback(logger as Test.Logger) as Boolean {
         // Drain W' to 50% (CP=200, W'=10000 -> 300W for 50s = -5000J = 50%)
         var wp = new WPrimeEngine(200, 10000);
         for (var s = 1; s <= 51; s += 1) {
             wp.update(300, s * 1000, true);
         }
-        if (wp.percent != 50) {
-            logger.error("Expected 50% after 50s at CP+100W, got: " + wp.percent);
+        if (!wp.isEnabled || wp.percent != 50) {
+            logger.error("Expected enabled & 50% after 50s at CP+100W, got: " + wp.percent);
             return false;
         }
         // Riding at P == CP for 60s MUST NOT recover W'
@@ -101,33 +145,33 @@ module SpeedSanityTest {
             logger.error("Expected W' to hold strictly at 50% when P==CP, got: " + wp.percent);
             return false;
         }
-        // Updating W' capacity from 10kJ -> 20kJ preserves 50% ratio
+        // Disable W' then re-enable: must clear isEnabled while disabled and restart cleanly
+        wp.setConfig(null, null);
+        if (wp.isEnabled || wp.percent != null) {
+            logger.error("Expected disabled W' to set isEnabled=false & percent=null");
+            return false;
+        }
         wp.setConfig(200, 20000);
-        if (wp.percent != 50) {
-            logger.error("Expected capacity resize to preserve 50% ratio, got: " + wp.percent);
+        if (!wp.isEnabled || wp.percent != 100) {
+            logger.error("Expected re-enabled W' to start at 100%");
             return false;
         }
-        // Riding below CP (100W) recovers W'
-        for (var s = 113; s <= 150; s += 1) {
-            wp.update(100, s * 1000, true);
-        }
-        if (wp.percent == null || (wp.percent as Number) <= 50) {
-            logger.error("Expected recovery below CP");
+        // Drain slightly then test time rollback restores 100%
+        wp.update(400, 120000, true);
+        wp.update(400, 125000, true); // -1000J = 95%
+        wp.update(400, 10000, true);  // rollback -> reset to 100%
+        if (wp.percent != 100) {
+            logger.error("Expected time rollback to reset W' to 100%, got: " + wp.percent);
             return false;
         }
-        wp.reset();
-        if (wp.percent != 100 || wp.isLowReserve) {
-            logger.error("Expected reset() to restore 100%");
-            return false;
-        }
-        logger.debug("WPrime differential & P==CP hold tests passed");
+        logger.debug("WPrime differential, disable & rollback tests passed");
         return true;
     }
 
     (:test)
-    function testGradeSlowClimbAndJumpGuard(logger as Test.Logger) as Boolean {
+    function testGradeSlowClimbPauseAndJumpGuard(logger as Test.Logger) as Boolean {
         var ge = new GradeEngine();
-        // Slow steep climb at 1.6 m/s (5.76 km/h, inside old 5.4-6.26 km/h dead zone!), 10% grade
+        // Slow steep climb at 1.6 m/s (5.76 km/h), 10% grade
         var dist = 0.0;
         var alt = 100.0;
         for (var s = 1; s <= 35; s += 1) {
@@ -139,24 +183,36 @@ module SpeedSanityTest {
             logger.error("Expected ~10% grade during 5.76 km/h slow climb");
             return false;
         }
+        // Auto Pause (!isRecording) MUST clear buffer so resuming does not reuse pre-stop slope
+        ge.update(alt, dist, 0.0, 35000, false);
+        ge.update(alt + 0.16, dist + 2.0, 2.0, 36000, true);
+        if (ge.gradePercent != null) {
+            logger.error("Expected Auto Pause to reset grade buffer until 40m post-resume");
+            return false;
+        }
         // Barometer calibration jump (+20m in 1s) must reset and clear stale grade
-        ge.update(alt + 20.0, dist + 2.0, 2.0, 36000, true);
+        for (var s2 = 37; s2 <= 70; s2 += 1) {
+            dist += 2.0;
+            alt += 0.2;
+            ge.update(alt, dist, 2.0, s2 * 1000, true);
+        }
+        ge.update(alt + 20.0, dist + 2.0, 2.0, 71000, true);
         if (ge.gradePercent != null) {
             logger.error("Expected barometer jump to reset stale grade");
             return false;
         }
-        logger.debug("GradeEngine slow climb & jump guard passed");
+        logger.debug("GradeEngine slow climb, pause & jump guard passed");
         return true;
     }
 
     (:test)
     function testMidActivitySeedAndNpStale(logger as Test.Logger) as Boolean {
-        // Mid-activity takeover at 40 min / 20 km must seed lap baseline to 0s / 0.0km
+        // Mid-activity takeover at 40 min / 20 km / 300m must seed lap baseline to 0s / 0.0km / 0m
         var lap = new LapEngine();
-        lap.seedFrom(2400000, 20000.0);
-        lap.update(2401000, 20010.0, 10.0, 220, true);
-        if (lap.lapTimeSec != 1 || lap.lapDistanceKm == null || ((lap.lapDistanceKm as Float) - 0.01).abs() > 0.002) {
-            logger.error("Expected mid-activity seedFrom to yield 1s / 0.01km");
+        lap.seedFrom(2400000, 20000.0, 300);
+        lap.update(2401000, 20010.0, 10.0, 220, 304, true);
+        if (lap.lapTimeSec != 1 || lap.lapAscentM != 4 || lap.lapDistanceKm == null || ((lap.lapDistanceKm as Float) - 0.01).abs() > 0.002) {
+            logger.error("Expected mid-activity seedFrom to yield 1s / 0.01km / 4m");
             return false;
         }
         // NP stale flag sets on power disconnect and clears after 30 valid samples

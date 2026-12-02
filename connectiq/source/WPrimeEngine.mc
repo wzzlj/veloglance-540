@@ -15,6 +15,7 @@ class WPrimeEngine {
     private var _lastTimerMs as Number = -1;
     private var _initialized as Boolean = false;
 
+    public var isEnabled as Boolean = false;
     public var percent as Number? = null;
     public var isLowReserve as Boolean = false; // W4 state: <=20% trigger, >=25% release
 
@@ -23,6 +24,8 @@ class WPrimeEngine {
     }
 
     function setConfig(cp as Number?, wPrimeJoules as Number?) as Void {
+        // Always break sampling timestamp on config toggle/update to avoid bridging across disabled intervals
+        _lastTimerMs = -1;
         if (cp != null && cp > 0 && wPrimeJoules != null && wPrimeJoules > 0) {
             var newMax = wPrimeJoules.toFloat();
             if (!_initialized || _wPrimeMax == null || (_wPrimeMax as Float) <= 0.0) {
@@ -37,11 +40,13 @@ class WPrimeEngine {
             }
             _cp = cp.toFloat();
             _wPrimeMax = newMax;
+            isEnabled = true;
             syncOutputs();
         } else {
             _cp = null;
             _wPrimeMax = null;
             _initialized = false;
+            isEnabled = false;
             percent = null;
             isLowReserve = false;
         }
@@ -81,10 +86,16 @@ class WPrimeEngine {
         if (dtMs == 0) {
             return;
         }
+        if (dtMs < 0) {
+            // Time rollback (FIT seek / new activity): reset W' balance cleanly
+            reset();
+            _lastTimerMs = timerMs;
+            return;
+        }
         _lastTimerMs = timerMs;
 
-        // Ignore time rollbacks, long gaps, or invalid power spikes; never grant free recovery on missing power
-        if (dtMs < 0 || dtMs > 5000 || instantPower == null || instantPower < 0 || instantPower > MAX_VALID_POWER) {
+        // Ignore long gaps or invalid power spikes; never grant free recovery on missing power
+        if (dtMs > 5000 || instantPower == null || instantPower < 0 || instantPower > MAX_VALID_POWER) {
             return;
         }
 

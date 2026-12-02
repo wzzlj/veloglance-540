@@ -1,20 +1,22 @@
 import Toybox.Lang;
 import Toybox.Math;
 
-// PowerEngine: 3s/1s rolling power (including valid 0W, excluding null/invalid/pause/gaps),
-// O(1)-memory Normalized Power (30s rolling 4th-power mean), and 7-zone hysteresis.
+// PowerEngine: Time-aware 3s/1s rolling power (including valid 0W, excluding null/invalid/pause/gaps),
+// O(1)-memory 1 Hz-bucketed Normalized Power (30s rolling 4th-power mean), and 7-zone hysteresis.
 class PowerEngine {
     private const MAX_VALID_POWER = 2500;
+    private const ZONE_BOUNDS = [0.0, 0.55, 0.75, 0.90, 1.05, 1.20, 1.50];
 
     private var _ftp as Float?;
     private var _windowSec as Number = 3;
 
-    // 3s buffer
+    // 3s time-aware buffer
     private var _buf3 as Array<Number> = [0, 0, 0];
+    private var _ts3 as Array<Number> = [0, 0, 0];
     private var _idx3 as Number = 0;
     private var _cnt3 as Number = 0;
 
-    // 30s NP rolling buffer
+    // 30s NP 1 Hz rolling buffer
     private var _buf30 as Array<Number> = new Array<Number>[30];
     private var _idx30 as Number = 0;
     private var _cnt30 as Number = 0;
@@ -27,7 +29,6 @@ class PowerEngine {
     public var normalizedPower as Number? = null;
     public var npStale as Boolean = false;
     public var currentZone as Number = 0; // 0 = off/0W/unavailable, 1..7 = Z1..Z7
-    public var npZone as Number = 0;
     public var windowLabel as String = "3s";
 
     private var _lastTimerMs as Number = -1;
@@ -48,6 +49,11 @@ class PowerEngine {
             _windowSec = newWin;
             windowLabel = (_windowSec == 1) ? "1s" : "3s";
             resetShortWindow();
+        } else if (displayPower != null && (displayPower as Number) > 0 && _ftp != null) {
+            // Recompute zone immediately on FTP change so UI reflects new threshold right away
+            currentZone = resolveZoneRaw((displayPower as Number).toFloat());
+        } else {
+            currentZone = 0;
         }
     }
 
@@ -71,7 +77,6 @@ class PowerEngine {
         _npSampleCount = 0;
         normalizedPower = null;
         npStale = false;
-        npZone = 0;
         _lastTimerMs = -1;
     }
 
@@ -86,86 +91,96 @@ class PowerEngine {
             return;
         }
 
-        // Handle duplicate timestamps, time rollbacks (e.g. FIT seek), and gaps (> 2.5s)
-        if (_lastTimerMs >= 0) {
-            var dt = timerMs - _lastTimerMs;
-            if (dt == 0) {
-                return;
-            }
-            if (dt < 0 || dt > 2500) {
-                resetShortWindow();
-                resetRolling30();
-                if (normalizedPower != null) {
-                    npStale = true;
-                }
-            }
-        }
-        _lastTimerMs = timerMs;
-
-        // Unified power validity check: reject null, negative, or > 2500W spikes; 0W is valid
+        // Handle power validity BEFORE duplicate-timestamp short-circuit so same-tick dropouts clear display
         if (currentPower == null || currentPower < 0 || currentPower > MAX_VALID_POWER) {
             resetShortWindow();
             resetRolling30();
             if (normalizedPower != null) {
                 npStale = true;
             }
+            _lastTimerMs = timerMs;
             return;
         }
 
+        // Handle duplicate timestamps, time rollbacks (e.g. FIT seek), and gaps (> 2.5s)
+        var dt = 1000;
+        if (_lastTimerMs >= 0) {
+            dt = timerMs - _lastTimerMs;
+            if (dt == 0) {
+                return;
+            }
+            if (dt < 0) {
+                resetAll();
+                dt = 1000;
+            } else if (dt > 2500) {
+                resetShortWindow();
+                resetRolling30();
+                if (normalizedPower != null) {
+                    npStale = true;
+                }
+                dt = 1000;
+            }
+        }
+        _lastTimerMs = timerMs;
+
         var p = currentPower;
 
-        // 1s or 3s display power
+        // 1s or time-bounded 3s display power (only includes samples within last 3.5s)
         if (_windowSec == 1) {
             displayPower = p;
         } else {
             _buf3[_idx3] = p;
+            _ts3[_idx3] = timerMs;
             _idx3 = (_idx3 + 1) % 3;
             if (_cnt3 < 3) {
                 _cnt3 += 1;
             }
             var sum3 = 0;
+            var valid3 = 0;
             for (var i = 0; i < _cnt3; i += 1) {
-                sum3 += _buf3[i];
+                if ((timerMs - _ts3[i]) <= 3500) {
+                    sum3 += _buf3[i];
+                    valid3 += 1;
+                }
             }
-            displayPower = Math.round(sum3.toFloat() / _cnt3.toFloat()).toNumber();
+            displayPower = (valid3 > 0) ? Math.round(sum3.toFloat() / valid3.toFloat()).toNumber() : p;
         }
 
-        // 30s rolling mean -> NP (only after full 30s window)
-        if (_cnt30 == 30) {
-            _sum30 -= _buf30[_idx30].toFloat();
-        } else {
-            _cnt30 += 1;
-        }
-        _buf30[_idx30] = p;
-        _sum30 += p.toFloat();
-        _idx30 = (_idx30 + 1) % 30;
+        // 1 Hz time-bucketed 30s rolling mean -> NP (a 2s tick fills 2x 1s buckets so 30 slots == 30 real seconds)
+        var steps = Math.round(dt.toFloat() / 1000.0).toNumber();
+        if (steps < 1) { steps = 1; }
+        if (steps > 2) { steps = 2; }
+        for (var s = 0; s < steps; s += 1) {
+            if (_cnt30 == 30) {
+                _sum30 -= _buf30[_idx30].toFloat();
+            } else {
+                _cnt30 += 1;
+            }
+            _buf30[_idx30] = p;
+            _sum30 += p.toFloat();
+            _idx30 = (_idx30 + 1) % 30;
 
-        if (_cnt30 == 30) {
-            var avg30 = (_sum30 / 30.0).toDouble();
-            var p4 = avg30 * avg30 * avg30 * avg30;
-            _npFourthSum += p4;
-            _npSampleCount += 1;
-            var mean4 = _npFourthSum / _npSampleCount.toDouble();
-            normalizedPower = Math.round(Math.pow(mean4, 0.25d)).toNumber();
-            npStale = false;
+            if (_cnt30 == 30) {
+                var avg30 = (_sum30 / 30.0).toDouble();
+                var p4 = avg30 * avg30 * avg30 * avg30;
+                _npFourthSum += p4;
+                _npSampleCount += 1;
+                var mean4 = _npFourthSum / _npSampleCount.toDouble();
+                normalizedPower = Math.round(Math.pow(mean4, 0.25d)).toNumber();
+                npStale = false;
+            }
         }
 
-        // Resolve zones with ~2% FTP hysteresis on current power
-        if (displayPower != null && displayPower > 0 && _ftp != null) {
-            currentZone = resolveZoneWithHysteresis(displayPower.toFloat(), currentZone);
+        // Resolve active power zone with ~2% FTP hysteresis
+        if (displayPower != null && (displayPower as Number) > 0 && _ftp != null) {
+            currentZone = resolveZoneWithHysteresis((displayPower as Number).toFloat(), currentZone);
         } else {
             currentZone = 0;
-        }
-
-        if (normalizedPower != null && normalizedPower > 0 && _ftp != null) {
-            npZone = resolveZoneRaw(normalizedPower.toFloat());
-        } else {
-            npZone = 0;
         }
     }
 
     private function resolveZoneRaw(watts as Float) as Number {
-        if (_ftp == null || _ftp <= 0.0 || watts <= 0.0) {
+        if (_ftp == null || (_ftp as Float) <= 0.0 || watts <= 0.0) {
             return 0;
         }
         var ratio = watts / (_ftp as Float);
@@ -183,15 +198,14 @@ class PowerEngine {
         if (prevZone == 0 || raw == prevZone || _ftp == null) {
             return raw;
         }
-        var bounds = [0.0, 0.55, 0.75, 0.90, 1.05, 1.20, 1.50];
         var ratio = watts / (_ftp as Float);
         var hyst = 0.02;
         if (raw > prevZone && prevZone >= 1 && prevZone <= 6) {
-            if (ratio < bounds[prevZone] + hyst) {
+            if (ratio < ZONE_BOUNDS[prevZone] + hyst) {
                 return prevZone;
             }
         } else if (raw < prevZone && prevZone >= 2 && prevZone <= 7) {
-            if (ratio > bounds[prevZone - 1] - hyst) {
+            if (ratio > ZONE_BOUNDS[prevZone - 1] - hyst) {
                 return prevZone;
             }
         }

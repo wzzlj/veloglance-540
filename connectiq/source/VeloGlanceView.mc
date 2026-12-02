@@ -4,26 +4,29 @@ import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.Math;
 import Toybox.System;
+import Toybox.UserProfile;
 import Toybox.WatchUi;
 
-// VeloGlanceView: Edge 540 Complex DataField (246 x 322 px)
-// Features MacBook Pro notch clock, full-width D3 & P2 bars, layered Grade slash,
-// zone-colored Power hero, inline NP/LP/W', animated HR/Cadence icons, and inline bottom bar.
+// VeloGlanceView: Edge 540 Complex DataField (246 x 322 px) — v2.0
+// Clean notch-free top bar, green/red D3 pace bar, Option A ClimbPro grade wedge,
+// 7-segment P2 bar, zone-colored Power hero, inline NP/LP/W', enlarged HR (with zone inside)
+// & rotating Crank icons, and collision-guarded Lap/Ride bottom bar.
 class VeloGlanceView extends WatchUi.DataField {
     private var _powerEngine as PowerEngine;
     private var _wPrimeEngine as WPrimeEngine;
     private var _gradeEngine as GradeEngine;
     private var _lapEngine as LapEngine;
 
-    // Resolved fonts (VectorFont when supported, otherwise largest native fonts)
+    // Resolved fonts (VectorFont when supported, otherwise native fonts with budget guards)
     private var _fPower as Graphics.FontType = Graphics.FONT_NUMBER_THAI_HOT;
     private var _fSpeed as Graphics.FontType = Graphics.FONT_NUMBER_HOT;
     private var _fHrCad as Graphics.FontType = Graphics.FONT_NUMBER_MEDIUM;
     private var _fGrade as Graphics.FontType = Graphics.FONT_NUMBER_MILD;
-    private var _fSubVal as Graphics.FontType = Graphics.FONT_NUMBER_MILD;
+    private var _fSubVal as Graphics.FontType = Graphics.FONT_MEDIUM;
     private var _fSpdSub as Graphics.FontType = Graphics.FONT_MEDIUM;
     private var _fEdge as Graphics.FontType = Graphics.FONT_MEDIUM;
     private var _fLbl as Graphics.FontType = Graphics.FONT_SMALL;
+    private var _fHrZone as Graphics.FontType = Graphics.FONT_XTINY;
     private var _fMicro as Graphics.FontType = Graphics.FONT_XTINY;
     private var _fUnitBold as Graphics.FontType = Graphics.FONT_MEDIUM;
 
@@ -33,6 +36,8 @@ class VeloGlanceView extends WatchUi.DataField {
     private var _speedDeltaKmh as Float? = null;
     private var _showD3 as Boolean = false;
     private var _heartRate as Number? = null;
+    private var _hrZone as Number = 0; // 0 = unavailable, 1..5 = Z1..Z5
+    private var _hrZones as Array<Number> = [95, 115, 134, 152, 171, 190];
     private var _cadence as Number? = null;
     private var _distanceKm as Float? = null;
     private var _ascentM as Number? = null;
@@ -44,11 +49,12 @@ class VeloGlanceView extends WatchUi.DataField {
     private var _lastSpeedTimerMs as Number = -1;
     private var _lastRideDistM as Float? = null;
     private var _baselineReady as Boolean = false;
+    private var _lapExplicitlyMarked as Boolean = false;
     private var _is24Hour as Boolean = true;
     private var _heartPulse as Boolean = false;
-    private var _crankStep as Number = 0; // 0..5 -> precomputed 60-deg crank arm offsets
-    private const CRANK_DX = [5, 9, 5, -5, -9, -5];
-    private const CRANK_DY = [-8, 0, 8, 8, 0, -8];
+    private var _crankStep as Number = 0; // 0..5 -> precomputed 60-deg enlarged crank arm offsets
+    private const CRANK_DX = [6, 11, 6, -6, -11, -6];
+    private const CRANK_DY = [-10, 0, 10, 10, 0, -10];
 
     // Cached canvas size, font heights, constant label widths & measurement-driven Y coordinates
     private var _metricsCached as Boolean = false;
@@ -70,6 +76,7 @@ class VeloGlanceView extends WatchUi.DataField {
     private var _hSpdSub as Number = 18;
     private var _hEdge as Number = 18;
     private var _hLbl as Number = 12;
+    private var _hHrZone as Number = 13;
     private var _hMicro as Number = 11;
     private var _hUnitBold as Number = 18;
     private var _wUnitCol as Number = 16;
@@ -87,6 +94,7 @@ class VeloGlanceView extends WatchUi.DataField {
         _gradeEngine = new GradeEngine();
         _lapEngine = new LapEngine();
         initFonts();
+        loadHrZones();
         reloadSettings();
     }
 
@@ -127,8 +135,50 @@ class VeloGlanceView extends WatchUi.DataField {
         _fSpdSub   = loadVec(numFaces, 18, Graphics.FONT_MEDIUM);
         _fEdge     = loadVec(txtFaces, 18, Graphics.FONT_MEDIUM);
         _fLbl      = loadVec(txtFaces, 12, Graphics.FONT_SMALL);
+        _fHrZone   = loadVec(numFaces, 13, Graphics.FONT_XTINY);
         _fMicro    = loadVec(txtFaces, 11, Graphics.FONT_XTINY);
         _fUnitBold = loadVec(numFaces, 18, Graphics.FONT_MEDIUM);
+    }
+
+    private function isValidHrZones(z as Array<Number>?) as Boolean {
+        if (z == null || z.size() < 6 || z[0] <= 0 || z[5] > 230) {
+            return false;
+        }
+        // Strictly monotonic check catches Garmin's uninitialized 0xFF (255) sport MaxHR bug
+        // (e.g. [128, 153, 179, 204, 230, 185] where z[4] > z[5]).
+        for (var i = 0; i < 5; i += 1) {
+            if (z[i] >= z[i + 1]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private function loadHrZones() as Void {
+        if (UserProfile has :getHeartRateZones) {
+            var sport = (UserProfile has :getCurrentSport)
+                ? UserProfile.getCurrentSport()
+                : UserProfile.HR_ZONE_SPORT_BIKING;
+            var z = UserProfile.getHeartRateZones(sport);
+            if (!isValidHrZones(z)) {
+                z = UserProfile.getHeartRateZones(UserProfile.HR_ZONE_SPORT_GENERIC);
+            }
+            if (isValidHrZones(z)) {
+                _hrZones = z;
+            }
+        }
+    }
+
+    // Any active HR (> 0) maps cleanly to Z1..Z5; boundary integers roll up to the higher zone.
+    private function resolveHrZone(hr as Number?) as Number {
+        if (hr == null || hr <= 0) {
+            return 0;
+        }
+        if (hr < _hrZones[1]) { return 1; }
+        if (hr < _hrZones[2]) { return 2; }
+        if (hr < _hrZones[3]) { return 3; }
+        if (hr < _hrZones[4]) { return 4; }
+        return 5;
     }
 
     function reloadSettings() as Void {
@@ -140,7 +190,8 @@ class VeloGlanceView extends WatchUi.DataField {
         if (ftp == null || ftp <= 0) { ftp = 245; }
         _powerEngine.setConfig(ftp, (win != null) ? win : 3);
 
-        // Dedicated toggle prevents stale 0 values in legacy .SET files from silently disabling W'
+        // Dedicated toggle prevents stale 0 values in legacy .SET files from silently disabling W';
+        // CP = 0 means follow FTP so updating FTP automatically updates CP.
         if (enableWp != null && !(enableWp as Boolean)) {
             _wPrimeEngine.setConfig(null, null);
         } else {
@@ -148,6 +199,7 @@ class VeloGlanceView extends WatchUi.DataField {
             var wpVal = (wPrime != null && wPrime > 0) ? wPrime : 20000;
             _wPrimeEngine.setConfig(cpVal, wpVal);
         }
+        loadHrZones();
     }
 
     function onLayout(dc as Graphics.Dc) as Void {
@@ -166,6 +218,7 @@ class VeloGlanceView extends WatchUi.DataField {
         _hSpdSub   = dc.getFontHeight(_fSpdSub);
         _hEdge     = dc.getFontHeight(_fEdge);
         _hLbl      = dc.getFontHeight(_fLbl);
+        _hHrZone   = dc.getFontHeight(_fHrZone);
         _hMicro    = dc.getFontHeight(_fMicro);
         _hUnitBold = dc.getFontHeight(_fUnitBold);
 
@@ -180,8 +233,8 @@ class VeloGlanceView extends WatchUi.DataField {
         _wSlashEdge   = dc.getTextWidthInPixels("/", _fEdge);
 
         // Measurement-driven vertical coordinates (zero overlap on both WW vector & APAC bitmap fonts)
-        var topBarH = _hEdge + 3;
-        _d3Y = topBarH + 7;
+        var topBarH = _hEdge + 7;
+        _d3Y = topBarH + 6;
         if (_d3Y < LayoutMetrics.D3_Y) { _d3Y = LayoutMetrics.D3_Y; }
         _speedY = _d3Y + 7;
         _spdSubY = _speedY + _hSpeed + 2;
@@ -193,12 +246,28 @@ class VeloGlanceView extends WatchUi.DataField {
         _bottomY = _canvasH - LayoutMetrics.MARGIN_Y - _hEdge;
         _hrY = _bottomY - _hHrCad - 8;
 
-        var midTop = _p2BaseY + 8;
+        // No NP triangle under P2 bar -> clean 4px top margin for Power block
+        var midTop = _p2BaseY + 4;
         var midAvail = _hrY - midTop - 4;
-        var powerBlockH = _hPower + 2 + _hSubVal;
+        var powerBlockH = _hPower + 3 + _hSubVal;
+
+        // Vertical budget guard for taller APAC bitmap fonts: step down Power / SubVal font so rows never intrude
+        if (midAvail < powerBlockH) {
+            if (_fSubVal == Graphics.FONT_MEDIUM) {
+                _fSubVal = Graphics.FONT_SMALL;
+                _hSubVal = dc.getFontHeight(_fSubVal);
+                powerBlockH = _hPower + 3 + _hSubVal;
+            }
+            if (midAvail < powerBlockH && _fPower == Graphics.FONT_NUMBER_THAI_HOT) {
+                _fPower = Graphics.FONT_NUMBER_HOT;
+                _hPower = dc.getFontHeight(_fPower);
+                powerBlockH = _hPower + 3 + _hSubVal;
+            }
+        }
+
         var powerPad = (midAvail > powerBlockH) ? ((midAvail - powerBlockH) / 2) : 0;
         _powerY = midTop + powerPad;
-        _powerSubY = _powerY + _hPower + 2;
+        _powerSubY = _powerY + _hPower + 3;
         if (_powerSubY + _hSubVal > _hrY - 2) {
             _powerSubY = _hrY - _hSubVal - 2;
         }
@@ -206,14 +275,7 @@ class VeloGlanceView extends WatchUi.DataField {
         _metricsCached = true;
     }
 
-    function onTimerLap() as Void {
-        var info = Activity.getActivityInfo();
-        var tMs = (info != null) ? info.timerTime : null;
-        var distM = (info != null) ? info.elapsedDistance : null;
-        _lapEngine.markLap(tMs, distM);
-    }
-
-    function onTimerReset() as Void {
+    private function resetActivityState() as Void {
         _powerEngine.resetAll();
         _wPrimeEngine.reset();
         _lapEngine.resetAll();
@@ -223,7 +285,32 @@ class VeloGlanceView extends WatchUi.DataField {
         _lastSpeedTimerMs = -1;
         _lastRideDistM = null;
         _baselineReady = false;
+        _lapExplicitlyMarked = false;
+        _speedKmh = null;
         _avgSpeedKmh = null;
+        _speedDeltaKmh = null;
+        _showD3 = false;
+        _heartRate = null;
+        _hrZone = 0;
+        _cadence = null;
+        _distanceKm = null;
+        _ascentM = null;
+        _timerSec = 0;
+        _heartPulse = false;
+        _crankStep = 0;
+    }
+
+    function onTimerLap() as Void {
+        _lapExplicitlyMarked = true;
+        var info = Activity.getActivityInfo();
+        var tMs = (info != null) ? info.timerTime : null;
+        var distM = (info != null) ? info.elapsedDistance : null;
+        var ascM = (info != null) ? info.totalAscent : null;
+        _lapEngine.markLap(tMs, distM, ascM);
+    }
+
+    function onTimerReset() as Void {
+        resetActivityState();
     }
 
     private function isValidSpeedMps(spd as Float?) as Boolean {
@@ -236,43 +323,45 @@ class VeloGlanceView extends WatchUi.DataField {
         var timerState = info.timerState;
         var isRecording = (timerState == Activity.TIMER_STATE_ON);
         var timerMs = info.timerTime;
-        _timerSec = (timerMs != null) ? (timerMs / 1000) : 0;
 
-        // First-compute baseline seeding: if field loads mid-activity (timer > 2s), seed lap from now
-        if (!_baselineReady && timerMs != null) {
-            _baselineReady = true;
-            if (timerMs > 2000) {
-                _lapEngine.seedFrom(timerMs, info.elapsedDistance);
-            } else {
-                _lapEngine.resetAll();
-            }
+        // Unified rollback / new-activity reset across ALL engines and cached display state
+        if (timerMs != null && ((timerMs == 0 && _lastSpeedTimerMs > 0) || (_lastSpeedTimerMs >= 0 && timerMs < _lastSpeedTimerMs))) {
+            resetActivityState();
         }
 
-        if (timerMs != null && (timerMs == 0 || (_lastSpeedTimerMs >= 0 && timerMs < _lastSpeedTimerMs))) {
-            _rideValidDistM = 0.0d;
-            _rideValidTimeMs = 0.0d;
-            _lastSpeedTimerMs = -1;
-            _lastRideDistM = info.elapsedDistance;
+        _timerSec = (timerMs != null) ? (timerMs / 1000) : 0;
+
+        // First-compute baseline seeding (never overwrite an explicit Lap event that arrived first)
+        if (!_baselineReady && timerMs != null) {
+            _baselineReady = true;
+            if (!_lapExplicitlyMarked) {
+                if (timerMs > 2000) {
+                    _lapEngine.seedFrom(timerMs, info.elapsedDistance, info.totalAscent);
+                } else {
+                    _lapEngine.resetAll();
+                }
+            }
         }
 
         _powerEngine.update(info.currentPower, timerMs, isRecording);
         _wPrimeEngine.update(info.currentPower, timerMs, isRecording);
         _gradeEngine.update(info.altitude, info.elapsedDistance, info.currentSpeed, timerMs, isRecording);
-        _lapEngine.update(timerMs, info.elapsedDistance, info.currentSpeed, info.currentPower, isRecording);
+        _lapEngine.update(timerMs, info.elapsedDistance, info.currentSpeed, info.currentPower, info.totalAscent, isRecording);
 
         // Speed & spike-filtered segment distance/time Ride AVG Speed
         var curSpd = info.currentSpeed;
         var validCur = isValidSpeedMps(curSpd);
         _speedKmh = validCur ? ((curSpd as Float) * 3.6) : null;
 
-        if (isRecording && timerMs != null && timerMs > 0) {
+        if (!isRecording) {
+            // Break segment baseline on pause so resuming never integrates across paused distance
+            _lastSpeedTimerMs = -1;
+            _lastRideDistM = null;
+        } else if (timerMs != null && timerMs > 0) {
             if (_lastSpeedTimerMs < 0) {
+                // Seed clean baseline without injecting synthetic 1s weight
                 _lastSpeedTimerMs = timerMs;
                 _lastRideDistM = info.elapsedDistance;
-                if (validCur) {
-                    _rideValidDistM += (curSpd as Float).toDouble();
-                    _rideValidTimeMs += 1000.0d;
-                }
             } else if (timerMs > _lastSpeedTimerMs) {
                 var dtMs = timerMs - _lastSpeedTimerMs;
                 var prevDist = _lastRideDistM;
@@ -303,7 +392,8 @@ class VeloGlanceView extends WatchUi.DataField {
             _avgSpeedKmh = null;
         }
 
-        if (isRecording && timerMs != null && timerMs >= LayoutMetrics.D3_MIN_TIMER_MS &&
+        // Gate D3 on actual valid speed coverage >= 60s (prevents misleading delta right after mid-activity load)
+        if (isRecording && _rideValidTimeMs >= LayoutMetrics.D3_MIN_TIMER_MS.toDouble() &&
             _speedKmh != null && _avgSpeedKmh != null) {
             _speedDeltaKmh = (_speedKmh as Float) - (_avgSpeedKmh as Float);
             _showD3 = true;
@@ -313,17 +403,20 @@ class VeloGlanceView extends WatchUi.DataField {
         }
 
         _heartRate = info.currentHeartRate;
+        _hrZone = resolveHrZone(_heartRate);
         if (_heartRate != null && (_heartRate as Number) > 0) {
             _heartPulse = !_heartPulse;
         } else {
             _heartPulse = false;
         }
+
         _cadence = info.currentCadence;
         if (_cadence != null && (_cadence as Number) > 0) {
             _crankStep = (_crankStep + 1) % 6;
         } else {
             _crankStep = 0;
         }
+
         var dist = info.elapsedDistance;
         var asc = info.totalAscent;
         _distanceKm = (dist != null) ? (dist / 1000.0) : null;
@@ -339,34 +432,33 @@ class VeloGlanceView extends WatchUi.DataField {
         var barBg = isNight ? LayoutMetrics.NIGHT_BAR_BG : LayoutMetrics.DAY_BAR_BG;
         var fg = isNight ? LayoutMetrics.NIGHT_FG : LayoutMetrics.DAY_FG;
         var muted = isNight ? LayoutMetrics.NIGHT_MUTED : LayoutMetrics.DAY_MUTED;
-        var notchBg = isNight ? LayoutMetrics.NIGHT_NOTCH_BG : LayoutMetrics.DAY_NOTCH_BG;
-        var notchFg = isNight ? LayoutMetrics.NIGHT_NOTCH_FG : LayoutMetrics.DAY_NOTCH_FG;
         var heartCol = isNight ? LayoutMetrics.NIGHT_HEART : LayoutMetrics.DAY_HEART;
-        var slashCol = isNight ? LayoutMetrics.NIGHT_SLASH : LayoutMetrics.DAY_SLASH;
         var track = isNight ? LayoutMetrics.NIGHT_TRACK : LayoutMetrics.DAY_TRACK;
+        var d3Fast = isNight ? LayoutMetrics.NIGHT_D3_FAST : LayoutMetrics.DAY_D3_FAST;
+        var d3Slow = isNight ? LayoutMetrics.NIGHT_D3_SLOW : LayoutMetrics.DAY_D3_SLOW;
 
         dc.setColor(fg, bg);
         dc.clear();
 
-        // Compact split-screen fallback when placed in a non-full-screen data field (< 260 px tall)
-        if (_canvasH < 260) {
+        // Compact split-screen fallback when placed in a non-full-screen or narrow field
+        if (_canvasH < 260 || _canvasW < 180) {
             drawCompactLayout(dc, fg, muted, track);
             return;
         }
 
-        drawTopTimeBar(dc, fg, barBg, notchBg, notchFg);
-        drawD3PaceBar(dc, fg, track);
-        drawSpeedAndGrade(dc, fg, muted, slashCol, track);
-        drawP2PowerZoneBar(dc, fg, track);
+        drawTopTimeBar(dc, fg, muted, barBg);
+        drawD3PaceBar(dc, fg, track, d3Fast, d3Slow);
+        drawSpeedAndGrade(dc, fg, muted, track, isNight);
+        drawP2PowerZoneBar(dc, track);
         drawPowerBlock(dc, fg, muted);
         drawHrAndCadence(dc, fg, muted, heartCol);
         drawBottomDistanceBar(dc, fg, muted);
     }
 
-    // Compact layout for split-screen data fields (e.g. 246x160 dual field on Edge 540)
+    // Compact layout for split-screen / narrow data fields (e.g. 246x160 or 122x100 on Edge 540)
     private function drawCompactLayout(dc as Graphics.Dc, fg as Number, muted as Number, track as Number) as Void {
         var cx = _canvasW / 2;
-        var margin = 8;
+        var margin = (_canvasW >= 160) ? 8 : 4;
         var usableW = _canvasW - (margin * 2);
         var segGap = 2;
         var segW = (usableW - (segGap * 6)) / 7;
@@ -383,24 +475,32 @@ class VeloGlanceView extends WatchUi.DataField {
             dc.fillRectangle(sx, barBaseY - sh, segW, sh);
         }
 
-        // Primary zone-colored Power centered
-        var pStr = (_powerEngine.displayPower != null) ? (_powerEngine.displayPower as Number).format("%d") : "--";
+        // Primary zone-colored Power centered with width guard for 122px narrow cells
+        var pRaw = (_powerEngine.displayPower != null) ? (_powerEngine.displayPower as Number).format("%d") : "--";
+        var pText = pRaw + " W";
         var powerCol = (curZ >= 1 && curZ <= LayoutMetrics.P2_SEG_COUNT) ? LayoutMetrics.ZONE_COLORS[curZ - 1] : fg;
-        var pFont = (_canvasH >= 130) ? _fSpeed : _fHrCad;
+        var pFont = (_canvasH >= 130 && _canvasW >= 160) ? _fSpeed : _fHrCad;
+        if (dc.getTextWidthInPixels(pText, pFont) > usableW) {
+            pText = pRaw;
+        }
+        if (dc.getTextWidthInPixels(pText, pFont) > usableW) {
+            pFont = _fGrade;
+        }
         var pH = dc.getFontHeight(pFont);
         var pY = ((_canvasH - pH) / 2) - 4;
         if (pY < 22) { pY = 22; }
         dc.setColor(powerCol, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx, pY, pFont, pStr + " W", Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(cx, pY, pFont, pText, Graphics.TEXT_JUSTIFY_CENTER);
 
-        // Secondary compact footer: Speed | HR | W' (if height allows)
-        if (_canvasH >= 110) {
+        // Secondary compact footer: Speed | HR | W' (only when both width & height allow)
+        if (_canvasH >= 110 && _canvasW >= 160) {
             var spdStr = (_speedKmh != null) ? ((_speedKmh as Float).format("%.1f") + "km/h") : "--";
             var hrStr = (_heartRate != null) ? ((_heartRate as Number).format("%d") + "bpm") : "--";
-            var wStr = (_wPrimeEngine.percent != null) ? ("W'" + (_wPrimeEngine.percent as Number).format("%d") + "%") : "";
+            var wStr = (_wPrimeEngine.isEnabled && _wPrimeEngine.percent != null) ? ("W'" + (_wPrimeEngine.percent as Number).format("%d") + "%") : "";
             var footer = spdStr + " / " + hrStr + ((wStr.length() > 0) ? (" / " + wStr) : "");
+            var fFont = (dc.getTextWidthInPixels(footer, _fEdge) <= usableW) ? _fEdge : _fLbl;
             dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(cx, _canvasH - _hEdge - 4, _fEdge, footer, Graphics.TEXT_JUSTIFY_CENTER);
+            dc.drawText(cx, _canvasH - dc.getFontHeight(fFont) - 4, fFont, footer, Graphics.TEXT_JUSTIFY_CENTER);
         }
     }
 
@@ -414,8 +514,8 @@ class VeloGlanceView extends WatchUi.DataField {
         return m.format("%d") + ":" + s.format("%02d");
     }
 
-    // Top bar: Light-gray status strip + MacBook Pro black notch with 12h/24h Clock
-    private function drawTopTimeBar(dc as Graphics.Dc, fg as Number, barBg as Number, notchBg as Number, notchFg as Number) as Void {
+    // Top bar (v2.0): Clean notch-free status strip — Left: Clock (HH:MM) | Right: Lap / Ride (5:00 / 1:30:55)
+    private function drawTopTimeBar(dc as Graphics.Dc, fg as Number, muted as Number, barBg as Number) as Void {
         var clock = System.getClockTime();
         var hr = clock.hour;
         if (!_is24Hour) {
@@ -423,40 +523,61 @@ class VeloGlanceView extends WatchUi.DataField {
             if (hr == 0) { hr = 12; }
         }
         var clockStr = hr.format("%02d") + ":" + clock.min.format("%02d");
-        var rideStr = formatDuration(_timerSec, true);
         var lapStr = formatDuration(_lapEngine.lapTimeSec, false);
+        var rideStr = formatDuration(_timerSec, true);
 
-        var barH = _hEdge + 3;
+        var topPad = 4;
+        var barH = _hEdge + 7;
 
         // Subtle gray top status bar background
         dc.setColor(barBg, Graphics.COLOR_TRANSPARENT);
         dc.fillRectangle(0, 0, _canvasW, barH);
 
-        // Fixed-width top-attached notch (64 px wide, generous room for 12:34:56 rides)
-        var notchW = 64;
-        var notchH = barH;
-        var notchX = LayoutMetrics.CENTER_X - (notchW / 2);
-        dc.setColor(notchBg, Graphics.COLOR_TRANSPARENT);
-        dc.fillRoundedRectangle(notchX, -8, notchW, notchH + 8, 7);
+        // Width guard between left clock and right Lap/Ride group (protects APAC bitmap & 10h+ rides)
+        var tFont = _fEdge;
+        var slashPad = 3;
+        var slashW = _wSlashEdge;
+        var clockW = dc.getTextWidthInPixels(clockStr, tFont);
+        var lapW = dc.getTextWidthInPixels(lapStr, tFont);
+        var rideW = dc.getTextWidthInPixels(rideStr, tFont);
+        var rightW = lapW + (slashPad * 2) + slashW + rideW;
 
-        // White clock centered inside the notch
-        dc.setColor(notchFg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(LayoutMetrics.CENTER_X, 1, _fEdge, clockStr, Graphics.TEXT_JUSTIFY_CENTER);
+        if (clockW + rightW + 8 > LayoutMetrics.BAR_W) {
+            slashPad = 1;
+            rightW = lapW + (slashPad * 2) + slashW + rideW;
+        }
+        if (clockW + rightW + 6 > LayoutMetrics.BAR_W) {
+            tFont = _fLbl;
+            slashW = dc.getTextWidthInPixels("/", tFont);
+            rideW = dc.getTextWidthInPixels(rideStr, tFont);
+        }
+        var textY = topPad + ((_hEdge - dc.getFontHeight(tFont)) / 2);
 
-        // Ride Time (left) & Lap Time (right)
+        // Left: Current Clock
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(LayoutMetrics.MARGIN_X, 1, _fEdge, rideStr, Graphics.TEXT_JUSTIFY_LEFT);
-        dc.drawText(LayoutMetrics.BAR_RIGHT, 1, _fEdge, lapStr, Graphics.TEXT_JUSTIFY_RIGHT);
+        dc.drawText(LayoutMetrics.MARGIN_X, textY, tFont, clockStr, Graphics.TEXT_JUSTIFY_LEFT);
+
+        // Right: Lap Time / Ride Time (e.g. 5:00 / 1:30:55), right-aligned at BAR_RIGHT
+        var rideX = LayoutMetrics.BAR_RIGHT - rideW;
+        var slashX = rideX - slashPad - slashW;
+        var lapRightX = slashX - slashPad;
+
+        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(LayoutMetrics.BAR_RIGHT, textY, tFont, rideStr, Graphics.TEXT_JUSTIFY_RIGHT);
+        dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(slashX, textY, tFont, "/", Graphics.TEXT_JUSTIFY_LEFT);
+        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(lapRightX, textY, tFont, lapStr, Graphics.TEXT_JUSTIFY_RIGHT);
     }
 
-    private function drawD3PaceBar(dc as Graphics.Dc, fg as Number, track as Number) as Void {
+    private function drawD3PaceBar(dc as Graphics.Dc, fg as Number, track as Number, d3Fast as Number, d3Slow as Number) as Void {
         var y = _d3Y;
         var h = LayoutMetrics.D3_H;
         dc.setColor(track, Graphics.COLOR_TRANSPARENT);
         dc.fillRectangle(LayoutMetrics.MARGIN_X, y, LayoutMetrics.BAR_W, h);
 
-        // Center zero marker (2 x 11 px)
-        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+        // Center zero marker (muted when inactive/warming up, crisp fg when D3 is active)
+        dc.setColor(_showD3 ? fg : track, Graphics.COLOR_TRANSPARENT);
         dc.fillRectangle(LayoutMetrics.CENTER_X - 1, y - 3, LayoutMetrics.D3_CENTER_W, LayoutMetrics.D3_CAP_H);
 
         if (_showD3 && _speedDeltaKmh != null) {
@@ -468,9 +589,11 @@ class VeloGlanceView extends WatchUi.DataField {
                 var px = Math.round((clamped.abs() / LayoutMetrics.D3_RANGE_KMH) * LayoutMetrics.D3_HALF_W).toNumber();
                 if (clamped < 0) {
                     var startX = LayoutMetrics.CENTER_X - 1 - px;
+                    dc.setColor(d3Slow, Graphics.COLOR_TRANSPARENT);
                     dc.fillRectangle(startX, y, px, h);
                     dc.fillRectangle(startX, y - 3, LayoutMetrics.D3_CAP_W, LayoutMetrics.D3_CAP_H);
                 } else {
+                    dc.setColor(d3Fast, Graphics.COLOR_TRANSPARENT);
                     dc.fillRectangle(LayoutMetrics.CENTER_X + 1, y, px, h);
                     dc.fillRectangle(LayoutMetrics.CENTER_X + 1 + px - LayoutMetrics.D3_CAP_W, y - 3, LayoutMetrics.D3_CAP_W, LayoutMetrics.D3_CAP_H);
                 }
@@ -478,48 +601,100 @@ class VeloGlanceView extends WatchUi.DataField {
         }
     }
 
-    // Left: Grade zone (x=9..72) | Hairline divider (x=84) | Right: Speed zone (x=92..237) with lowercase km /h
-    private function drawSpeedAndGrade(dc as Graphics.Dc, fg as Number, muted as Number, slashCol as Number, track as Number) as Void {
-        // 1. Left Layered Grade Module (centered within x=9..84, vertically centered in Speed band)
-        var gx = 45;
-        var gy = (_speedY + _spdSubY + _hSpdSub) / 2;
+    private function getGradeWedgeColor(gv as Float, isNight as Boolean) as Number {
+        if (gv <= -1.0) {
+            return isNight ? LayoutMetrics.NIGHT_GRADE_DOWN : LayoutMetrics.DAY_GRADE_DOWN;
+        }
+        if (gv < 1.0) {
+            return isNight ? LayoutMetrics.NIGHT_GRADE_FLAT : LayoutMetrics.DAY_GRADE_FLAT;
+        }
+        if (gv < 3.0) {
+            return isNight ? LayoutMetrics.NIGHT_GRADE_MILD : LayoutMetrics.DAY_GRADE_MILD;
+        }
+        if (gv < 6.0) {
+            return isNight ? LayoutMetrics.NIGHT_GRADE_MOD : LayoutMetrics.DAY_GRADE_MOD;
+        }
+        if (gv < 9.0) {
+            return isNight ? LayoutMetrics.NIGHT_GRADE_STEEP : LayoutMetrics.DAY_GRADE_STEEP;
+        }
+        if (gv < 12.0) {
+            return isNight ? LayoutMetrics.NIGHT_GRADE_HARD : LayoutMetrics.DAY_GRADE_HARD;
+        }
+        return isNight ? LayoutMetrics.NIGHT_GRADE_EXTR : LayoutMetrics.DAY_GRADE_EXTR;
+    }
 
-        // Always include explicit "+" or "-" sign so width never jitters across 0.0%
-        var gStr = "+--%";
-        if (_gradeEngine.gradePercent != null) {
+    // Left: Grade zone (x=9..79) Option A ClimbPro Wedge + clean upper number | Hairline (x=84) | Right: Speed (x=90..237)
+    private function drawSpeedAndGrade(dc as Graphics.Dc, fg as Number, muted as Number, track as Number, isNight as Boolean) as Void {
+        // 1. Left Grade Module (x=9..79, optical center gx=44): Number above, solid ClimbPro wedge below
+        var gx = 44;
+        var gNumStr = "+--";
+        var hasGrade = (_gradeEngine.gradePercent != null);
+        if (hasGrade) {
             var gv = _gradeEngine.gradePercent as Float;
             var sign = (gv < 0.0) ? "-" : "+";
             var mag = gv.abs();
-            gStr = (mag >= 10.0) ? (sign + Math.round(mag).toNumber().format("%d") + "%") : (sign + mag.format("%.1f") + "%");
+            // Round-aware threshold (9.95) so +9.96% formats as +10%, never +10.0%
+            gNumStr = (mag >= 9.95) ? (sign + Math.round(mag).toNumber().format("%d")) : (sign + mag.format("%.1f"));
         }
 
-        // Background layer: bold extended slope slash centered within x=15..75
-        if (_gradeEngine.gradePercent != null) {
-            var rad = Math.toRadians(-_gradeEngine.slashAngleDeg);
-            var halfLen = 30.0;
-            var dx = Math.round(Math.cos(rad) * halfLen).toNumber();
-            var dy = Math.round(Math.sin(rad) * halfLen).toNumber();
-            dc.setPenWidth(10);
-            dc.setColor(slashCol, Graphics.COLOR_TRANSPARENT);
-            dc.drawLine(gx - dx, gy - dy, gx + dx, gy + dy);
-            dc.setPenWidth(1);
+        // Upper typography: 23px bold number + 12px muted "%" baseline-aligned
+        var numW = dc.getTextWidthInPixels(gNumStr, _fGrade);
+        var pctW = dc.getTextWidthInPixels("%", _fLbl);
+        var pctGap = 2;
+        var gTotalW = numW + pctGap + pctW;
+        var gStartX = gx - (gTotalW / 2);
+        var gNumY = _speedY + 5;
+        var gPctY = gNumY + _hGrade - _hLbl - 4;
+
+        dc.setColor(hasGrade ? fg : muted, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(gStartX, gNumY, _fGrade, gNumStr, Graphics.TEXT_JUSTIFY_LEFT);
+        dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(gStartX + numW + pctGap, gPctY, _fLbl, "%", Graphics.TEXT_JUSTIFY_LEFT);
+
+        // Lower graphic: ClimbPro-style solid slope wedge filling strictly up to 2px below grade digits
+        var wedgeL = 13;
+        var wedgeR = 75;
+        var wedgeBaseY = _spdSubY + _hSpdSub - 4;
+        var baseThick = 3;
+        var maxWedgeH = wedgeBaseY - (gNumY + _hGrade - 4) - 2;
+        if (maxWedgeH < baseThick + 1) { maxWedgeH = baseThick + 1; }
+
+        if (hasGrade) {
+            var gv2 = _gradeEngine.gradePercent as Float;
+            var wedgeCol = getGradeWedgeColor(gv2, isNight);
+            var clampedMag = gv2.abs();
+            if (clampedMag > 15.0) { clampedMag = 15.0; }
+            var riseH = baseThick + Math.round((clampedMag / 15.0) * (maxWedgeH - baseThick).toFloat()).toNumber();
+
+            dc.setColor(wedgeCol, Graphics.COLOR_TRANSPARENT);
+            if (gv2 >= 0.5) {
+                dc.fillPolygon([
+                    [wedgeL, wedgeBaseY],
+                    [wedgeR, wedgeBaseY],
+                    [wedgeR, wedgeBaseY - riseH],
+                    [wedgeL, wedgeBaseY - baseThick]
+                ]);
+            } else if (gv2 <= -0.5) {
+                dc.fillPolygon([
+                    [wedgeL, wedgeBaseY],
+                    [wedgeR, wedgeBaseY],
+                    [wedgeR, wedgeBaseY - baseThick],
+                    [wedgeL, wedgeBaseY - riseH]
+                ]);
+            } else {
+                dc.fillRectangle(wedgeL, wedgeBaseY - baseThick, wedgeR - wedgeL, baseThick);
+            }
         } else {
-            dc.setPenWidth(8);
-            dc.setColor(slashCol, Graphics.COLOR_TRANSPARENT);
-            dc.drawLine(gx - 26, gy, gx + 26, gy);
-            dc.setPenWidth(1);
+            dc.setColor(track, Graphics.COLOR_TRANSPARENT);
+            dc.fillRectangle(wedgeL, wedgeBaseY - 2, wedgeR - wedgeL, 2);
         }
-
-        // Foreground layer: always-signed 23px grade text optically centered at gx = 45
-        dc.setColor((_gradeEngine.gradePercent != null) ? fg : muted, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(gx, gy - (_hGrade / 2), _fGrade, gStr, Graphics.TEXT_JUSTIFY_CENTER);
 
         // Quiet 1px vertical separator at x = 84 to cleanly split Grade and Speed modules
         dc.setColor(track, Graphics.COLOR_TRANSPARENT);
-        dc.fillRectangle(84, _speedY + 4, 1, (_spdSubY + _hSpdSub) - _speedY - 8);
+        dc.fillRectangle(84, _speedY + 5, 1, (_spdSubY + _hSpdSub) - _speedY - 9);
 
-        // 2. Right Speed Module: strictly within x=92..237 (center spdCx = 166)
-        var spdCx = 166;
+        // 2. Right Speed Module: strictly within x=90..237 (center spdCx = 165)
+        var spdCx = 165;
         var spdStr = (_speedKmh != null) ? (_speedKmh as Float).format("%.1f") : "--.-";
         var spdY = _speedY;
         var spdW = dc.getTextWidthInPixels(spdStr, _fSpeed);
@@ -530,9 +705,9 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
         dc.drawText(spdStartX, spdY, _fSpeed, spdStr, Graphics.TEXT_JUSTIFY_LEFT);
 
-        // Stacked 2-line lowercase unit: "km" over "/h" with crisp 2px breathing room
+        // Stacked 2-line lowercase unit: "km" over "/h" baseline-aligned with Speed digits
         var unitX = spdStartX + spdW + spdGap;
-        var unitBotY = spdY + _hSpeed - _hMicro - 5;
+        var unitBotY = spdY + _hSpeed - _hMicro - 9;
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
         dc.drawText(unitX, unitBotY - _hMicro, _fMicro, "km", Graphics.TEXT_JUSTIFY_LEFT);
         dc.drawText(unitX, unitBotY, _fMicro, "/h", Graphics.TEXT_JUSTIFY_LEFT);
@@ -558,7 +733,7 @@ class VeloGlanceView extends WatchUi.DataField {
         rx += lapValW + 6;
 
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(rx, lblY, _fMicro, "/", Graphics.TEXT_JUSTIFY_LEFT);
+        dc.drawText(rx, lblY - 1, _fMicro, "/", Graphics.TEXT_JUSTIFY_LEFT);
         rx += _wSlashMicro + 6;
 
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
@@ -569,9 +744,9 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.drawText(rx, rowY, _fSpdSub, avgStr, Graphics.TEXT_JUSTIFY_LEFT);
     }
 
-    private function drawP2PowerZoneBar(dc as Graphics.Dc, fg as Number, track as Number) as Void {
+    // P2 7-segment Power Zone Bar (clean bar only — NP triangle removed in v2.0)
+    private function drawP2PowerZoneBar(dc as Graphics.Dc, track as Number) as Void {
         var curZ = _powerEngine.currentZone;
-        var npZ = _powerEngine.npZone;
 
         for (var i = 0; i < LayoutMetrics.P2_SEG_COUNT; i += 1) {
             var segX = LayoutMetrics.MARGIN_X + i * (LayoutMetrics.P2_SEG_W + LayoutMetrics.P2_SEG_GAP);
@@ -580,24 +755,17 @@ class VeloGlanceView extends WatchUi.DataField {
             var y = _p2BaseY - h;
             dc.setColor(isActive ? LayoutMetrics.ZONE_COLORS[i] : track, Graphics.COLOR_TRANSPARENT);
             dc.fillRectangle(segX, y, LayoutMetrics.P2_SEG_W, h);
-
-            if (npZ == (i + 1)) {
-                var cx = segX + (LayoutMetrics.P2_SEG_W / 2);
-                var ty = _p2BaseY + 2;
-                dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-                dc.fillPolygon([[cx, ty], [cx - 5, ty + 6], [cx + 5, ty + 6]]);
-            }
         }
     }
 
-    // Power hero (colored by active P2 zone) + centered inline NP / LP / W'
+    // Power hero (colored by active P2 zone) + centered inline NP / LP (/ W' when enabled)
     private function drawPowerBlock(dc as Graphics.Dc, fg as Number, muted as Number) as Void {
         var pStr = (_powerEngine.displayPower != null) ? (_powerEngine.displayPower as Number).format("%d") : "--";
         var curZ = _powerEngine.currentZone;
         var powerCol = (curZ >= 1 && curZ <= LayoutMetrics.P2_SEG_COUNT) ? LayoutMetrics.ZONE_COLORS[curZ - 1] : fg;
 
         var pTopY = _powerY;
-        // Strictly centered on screen x = 123; FIXED "3s/1s + W" closer at x = 204 (zero jitter)
+        // Strictly centered on screen x = 123; FIXED "3s/1s + W" at x = 196 (zero jitter)
         dc.setColor(powerCol, Graphics.COLOR_TRANSPARENT);
         dc.drawText(LayoutMetrics.CENTER_X, pTopY, _fPower, pStr, Graphics.TEXT_JUSTIFY_CENTER);
 
@@ -608,9 +776,10 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.drawText(unitX, wY - _hLbl + 1, _fLbl, _powerEngine.windowLabel, Graphics.TEXT_JUSTIFY_LEFT);
         dc.drawText(unitX, wY, _fUnitBold, "W", Graphics.TEXT_JUSTIFY_LEFT);
 
-        // Secondary row: Centered inline format NP 300 / LP 270 / W' 100% (18px values + 11px labels)
+        // Secondary row: Centered inline NP / LP / W' (omits W' slot cleanly when explicitly disabled)
         var subY = _powerSubY;
         var lblY = subY + _hSubVal - _hMicro - 2;
+        var showWPrime = _wPrimeEngine.isEnabled;
 
         var npValStr = (_powerEngine.normalizedPower != null) ? (_powerEngine.normalizedPower as Number).format("%d") : "--";
         var lpValStr = (_lapEngine.lapAvgPower != null) ? (_lapEngine.lapAvgPower as Number).format("%d") : "--";
@@ -618,15 +787,18 @@ class VeloGlanceView extends WatchUi.DataField {
 
         var npValW = dc.getTextWidthInPixels(npValStr, _fSubVal);
         var lpValW = dc.getTextWidthInPixels(lpValStr, _fSubVal);
-        var wValW  = dc.getTextWidthInPixels(wValStr, _fSubVal);
-        var wPad   = _wPrimeEngine.isLowReserve ? 3 : 0;
+        var wValW  = showWPrime ? dc.getTextWidthInPixels(wValStr, _fSubVal) : 0;
+        var wPad   = (showWPrime && _wPrimeEngine.isLowReserve) ? 3 : 0;
 
         var lblGap = 2;
         var sepGap = 6;
-        var totalW = _wNpMicro + lblGap + npValW + sepGap + _wSlashMicro + sepGap + _wLpMicro + lblGap + lpValW + sepGap + _wSlashMicro + sepGap + (wPad * 2) + _wWPrimeMicro + lblGap + wValW;
+        var totalW = _wNpMicro + lblGap + npValW + sepGap + _wSlashMicro + sepGap + _wLpMicro + lblGap + lpValW;
+        if (showWPrime) {
+            totalW += sepGap + _wSlashMicro + sepGap + (wPad * 2) + _wWPrimeMicro + lblGap + wValW;
+        }
         var cx = LayoutMetrics.CENTER_X - (totalW / 2);
 
-        // NP 300 (muted when stale after gap/disconnect so stale NP never masquerades as live)
+        // NP (muted when stale after gap/disconnect so stale NP never masquerades as live)
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
         dc.drawText(cx, lblY, _fMicro, "NP", Graphics.TEXT_JUSTIFY_LEFT);
         cx += _wNpMicro + lblGap;
@@ -639,7 +811,7 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.drawText(cx, lblY, _fMicro, "/", Graphics.TEXT_JUSTIFY_LEFT);
         cx += _wSlashMicro + sepGap;
 
-        // LP 270
+        // LP
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
         dc.drawText(cx, lblY, _fMicro, "LP", Graphics.TEXT_JUSTIFY_LEFT);
         cx += _wLpMicro + lblGap;
@@ -647,122 +819,181 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.drawText(cx, subY, _fSubVal, lpValStr, Graphics.TEXT_JUSTIFY_LEFT);
         cx += lpValW + sepGap;
 
-        // /
-        dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx, lblY, _fMicro, "/", Graphics.TEXT_JUSTIFY_LEFT);
-        cx += _wSlashMicro + sepGap;
-
-        // W' 100% (with W4 red highlight box when low reserve)
-        if (_wPrimeEngine.isLowReserve) {
-            var badgeW = _wWPrimeMicro + lblGap + wValW + (wPad * 2);
-            dc.setColor(LayoutMetrics.W4_BG, Graphics.COLOR_TRANSPARENT);
-            dc.fillRoundedRectangle(cx, subY - 1, badgeW, _hSubVal + 2, 2);
-            dc.setColor(LayoutMetrics.W4_FG, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(cx + wPad, lblY, _fMicro, "W'", Graphics.TEXT_JUSTIFY_LEFT);
-            dc.drawText(cx + wPad + _wWPrimeMicro + lblGap, subY, _fSubVal, wValStr, Graphics.TEXT_JUSTIFY_LEFT);
-        } else {
+        if (showWPrime) {
+            // /
             dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(cx, lblY, _fMicro, "W'", Graphics.TEXT_JUSTIFY_LEFT);
-            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(cx + _wWPrimeMicro + lblGap, subY, _fSubVal, wValStr, Graphics.TEXT_JUSTIFY_LEFT);
+            dc.drawText(cx, lblY, _fMicro, "/", Graphics.TEXT_JUSTIFY_LEFT);
+            cx += _wSlashMicro + sepGap;
+
+            // W' 100% (with W4 red highlight box when low reserve)
+            if (_wPrimeEngine.isLowReserve) {
+                var badgeW = _wWPrimeMicro + lblGap + wValW + (wPad * 2);
+                dc.setColor(LayoutMetrics.W4_BG, Graphics.COLOR_TRANSPARENT);
+                dc.fillRoundedRectangle(cx, subY - 1, badgeW, _hSubVal + 2, 2);
+                dc.setColor(LayoutMetrics.W4_FG, Graphics.COLOR_TRANSPARENT);
+                dc.drawText(cx + wPad, lblY, _fMicro, "W'", Graphics.TEXT_JUSTIFY_LEFT);
+                dc.drawText(cx + wPad + _wWPrimeMicro + lblGap, subY, _fSubVal, wValStr, Graphics.TEXT_JUSTIFY_LEFT);
+            } else {
+                dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
+                dc.drawText(cx, lblY, _fMicro, "W'", Graphics.TEXT_JUSTIFY_LEFT);
+                dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+                dc.drawText(cx + _wWPrimeMicro + lblGap, subY, _fSubVal, wValStr, Graphics.TEXT_JUSTIFY_LEFT);
+            }
         }
     }
 
-    private function drawHeartIcon(dc as Graphics.Dc, cx as Number, cy as Number, col as Number, expanded as Boolean) as Void {
+    // Enlarged 24x22px pulsing Heart icon with crisp white HR Zone digit (1-5) centered inside
+    private function drawHeartIcon(dc as Graphics.Dc, cx as Number, cy as Number, col as Number, expanded as Boolean, zone as Number) as Void {
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
         if (expanded) {
-            dc.fillCircle(cx - 4, cy - 2, 5);
-            dc.fillCircle(cx + 4, cy - 2, 5);
-            dc.fillPolygon([[cx - 9, cy - 1], [cx + 9, cy - 1], [cx, cy + 8]]);
+            dc.fillCircle(cx - 6, cy - 3, 7);
+            dc.fillCircle(cx + 6, cy - 3, 7);
+            dc.fillRectangle(cx - 6, cy - 5, 12, 6);
+            dc.fillPolygon([[cx - 13, cy - 1], [cx + 13, cy - 1], [cx, cy + 13]]);
         } else {
-            dc.fillCircle(cx - 4, cy - 2, 4);
-            dc.fillCircle(cx + 4, cy - 2, 4);
-            dc.fillPolygon([[cx - 8, cy - 1], [cx + 8, cy - 1], [cx, cy + 7]]);
+            dc.fillCircle(cx - 6, cy - 3, 6);
+            dc.fillCircle(cx + 6, cy - 3, 6);
+            dc.fillRectangle(cx - 5, cy - 4, 10, 5);
+            dc.fillPolygon([[cx - 12, cy - 1], [cx + 12, cy - 1], [cx, cy + 12]]);
+        }
+        if (zone >= 1 && zone <= 5) {
+            dc.setColor(LayoutMetrics.HEART_TEXT, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(cx, cy - (_hHrZone / 2) - 1, _fHrZone, zone.format("%d"), Graphics.TEXT_JUSTIFY_CENTER);
         }
     }
 
+    // Enlarged 24x22px rotating bicycle Crank + horizontal pedal bar icon
     private function drawCrankIcon(dc as Graphics.Dc, cx as Number, cy as Number, col as Number, step as Number) as Void {
         var endX = cx + CRANK_DX[step];
         var endY = cy + CRANK_DY[step];
 
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
         dc.setPenWidth(2);
-        dc.drawCircle(cx, cy, 5);
+        dc.drawCircle(cx, cy, 7);
         dc.fillCircle(cx, cy, 2);
-        // Rotating crank arm + wider always-horizontal pedal bar at the tip
+        // Rotating crank arm + wide always-horizontal pedal bar at the tip
         dc.drawLine(cx, cy, endX, endY);
-        dc.drawLine(endX - 4, endY, endX + 4, endY);
+        dc.setPenWidth(3);
+        dc.drawLine(endX - 5, endY, endX + 5, endY);
         dc.setPenWidth(1);
     }
 
     private function drawHrAndCadence(dc as Graphics.Dc, fg as Number, muted as Number, heartCol as Number) as Void {
-        // HC2: Semantic icons (pulsing red Heart + rotating Crank) + 32px HR/Cadence
+        // HC2: Enlarged icons (pulsing red Heart with HR Zone inside + rotating Crank) + 32px HR/Cadence
         var hrActive = (_heartRate != null && (_heartRate as Number) > 0);
         var hrStr = (_heartRate != null) ? (_heartRate as Number).format("%d") : "--";
         var cadStr = (_cadence != null) ? (_cadence as Number).format("%d") : "--";
         var numY = _hrY;
         var iconCy = numY + (_hHrCad / 2) - 1;
 
-        // Left half balanced anchor: FIXED Pulsing Red Heart at x = 28, HR LEFT-aligned at x = 44
-        var heartCx = 28;
-        drawHeartIcon(dc, heartCx, iconCy, hrActive ? heartCol : muted, hrActive && _heartPulse);
+        // Left half balanced anchor: Enlarged Heart at x = 27 (spans 15..39), HR LEFT-aligned at x = 45
+        var heartCx = 27;
+        drawHeartIcon(dc, heartCx, iconCy, hrActive ? heartCol : muted, hrActive && _heartPulse, _hrZone);
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(44, numY, _fHrCad, hrStr, Graphics.TEXT_JUSTIFY_LEFT);
+        dc.drawText(45, numY, _fHrCad, hrStr, Graphics.TEXT_JUSTIFY_LEFT);
 
-        // Right half balanced anchor: FIXED Rotating Crank at x = 144, Cadence LEFT-aligned at x = 162
-        var crankCx = 144;
+        // Right half balanced anchor: Enlarged Rotating Crank at x = 143 (spans 130..156), Cadence LEFT-aligned at x = 164
+        var crankCx = 143;
         drawCrankIcon(dc, crankCx, iconCy, muted, _crankStep);
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(162, numY, _fHrCad, cadStr, Graphics.TEXT_JUSTIFY_LEFT);
+        dc.drawText(164, numY, _fHrCad, cadStr, Graphics.TEXT_JUSTIFY_LEFT);
     }
 
-    // Bottom bar: Transparent background, centered inline format: 2.6km / ▲549m / 2.0km
+    // Bottom bar (v2.0): Left: Lap Dist / Ride Dist (10.9km / 98.9km) | Right: ▲ Lap Ascent / Total Ascent (▲50m / 549m)
+    // 3-tier anti-collision guard guarantees >= 6px gap even on APAC bitmap fonts at 100km+ & 1000m+
     private function drawBottomDistanceBar(dc as Graphics.Dc, fg as Number, muted as Number) as Void {
-        var distStr = (_distanceKm != null) ? ((_distanceKm as Float).format("%.1f") + "km") : "--km";
-        var ascStr = (_ascentM != null) ? ((_ascentM as Number).format("%d") + "m") : "--m";
-        var lapDistStr = (_lapEngine.lapDistanceKm != null) ? ((_lapEngine.lapDistanceKm as Float).format("%.1f") + "km") : "--km";
+        var lapDistVal = _lapEngine.lapDistanceKm;
+        var rideDistVal = _distanceKm;
+        var lapDistRaw = (lapDistVal != null) ? (lapDistVal as Float).format("%.1f") : "--";
+        var rideDistRaw = (rideDistVal != null) ? (rideDistVal as Float).format("%.1f") : "--";
+        var lapAscRaw = (_lapEngine.lapAscentM != null) ? (_lapEngine.lapAscentM as Number).format("%d") : "--";
+        var totalAscStr = (_ascentM != null) ? ((_ascentM as Number).format("%d") + "m") : "--m";
 
-        var y = _bottomY;
-        var distW = dc.getTextWidthInPixels(distStr, _fEdge);
-        var ascW = dc.getTextWidthInPixels(ascStr, _fEdge);
-        var lapW = dc.getTextWidthInPixels(lapDistStr, _fEdge);
+        var lapDistStr = lapDistRaw + "km";
+        var rideDistStr = rideDistRaw + "km";
+        var lapAscStr = lapAscRaw + "m";
+
+        var bFont = _fEdge;
         var triW = 8;
         var triGap = 2;
-        var slashPad = 4;
+        var slashPad = 2;
+        var slashW = _wSlashEdge;
 
-        var totalW = distW + (slashPad * 2) + _wSlashEdge + triW + triGap + ascW + (slashPad * 2) + _wSlashEdge + lapW;
-        var x = LayoutMetrics.CENTER_X - (totalW / 2);
+        var lapDistW = dc.getTextWidthInPixels(lapDistStr, bFont);
+        var rideDistW = dc.getTextWidthInPixels(rideDistStr, bFont);
+        var lapAscW = dc.getTextWidthInPixels(lapAscStr, bFont);
+        var totalAscW = dc.getTextWidthInPixels(totalAscStr, bFont);
 
-        // 2.6km
+        var leftW = lapDistW + (slashPad * 2) + slashW + rideDistW;
+        var rightW = triW + triGap + lapAscW + (slashPad * 2) + slashW + totalAscW;
+
+        // Tier 1 condense: omit lap ascent "m" & tighten slash padding
+        if (leftW + rightW + 6 > LayoutMetrics.BAR_W) {
+            lapAscStr = lapAscRaw;
+            lapAscW = dc.getTextWidthInPixels(lapAscStr, bFont);
+            slashPad = 1;
+            leftW = lapDistW + (slashPad * 2) + slashW + rideDistW;
+            rightW = triW + triGap + lapAscW + (slashPad * 2) + slashW + totalAscW;
+        }
+        // Tier 2 condense: also omit lap distance "km"
+        if (leftW + rightW + 6 > LayoutMetrics.BAR_W) {
+            lapDistStr = lapDistRaw;
+            lapDistW = dc.getTextWidthInPixels(lapDistStr, bFont);
+            leftW = lapDistW + (slashPad * 2) + slashW + rideDistW;
+        }
+        // Tier 3 condense (APAC bitmap / 100km+ & 1000m+): drop decimals on >=100km and step down font if needed
+        if (leftW + rightW + 6 > LayoutMetrics.BAR_W) {
+            if (lapDistVal != null && (lapDistVal as Float) >= 99.95) {
+                lapDistStr = Math.round(lapDistVal as Float).toNumber().format("%d");
+            }
+            if (rideDistVal != null && (rideDistVal as Float) >= 99.95) {
+                rideDistStr = Math.round(rideDistVal as Float).toNumber().format("%d") + "km";
+            }
+            lapDistW = dc.getTextWidthInPixels(lapDistStr, bFont);
+            rideDistW = dc.getTextWidthInPixels(rideDistStr, bFont);
+            leftW = lapDistW + (slashPad * 2) + slashW + rideDistW;
+        }
+        if (leftW + rightW + 6 > LayoutMetrics.BAR_W) {
+            bFont = _fLbl;
+            slashW = dc.getTextWidthInPixels("/", bFont);
+            lapDistW = dc.getTextWidthInPixels(lapDistStr, bFont);
+            rideDistW = dc.getTextWidthInPixels(rideDistStr, bFont);
+            lapAscW = dc.getTextWidthInPixels(lapAscStr, bFont);
+            totalAscW = dc.getTextWidthInPixels(totalAscStr, bFont);
+            leftW = lapDistW + (slashPad * 2) + slashW + rideDistW;
+            rightW = triW + triGap + lapAscW + (slashPad * 2) + slashW + totalAscW;
+        }
+
+        var bFontH = dc.getFontHeight(bFont);
+        var y = _bottomY + ((_hEdge - bFontH) / 2);
+
+        // Left: 10.9km / 98.9km
+        var lx = LayoutMetrics.MARGIN_X;
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, y, _fEdge, distStr, Graphics.TEXT_JUSTIFY_LEFT);
-        x += distW + slashPad;
-
-        // /
+        dc.drawText(lx, y, bFont, lapDistStr, Graphics.TEXT_JUSTIFY_LEFT);
+        lx += lapDistW + slashPad;
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, y, _fEdge, "/", Graphics.TEXT_JUSTIFY_LEFT);
-        x += _wSlashEdge + slashPad;
+        dc.drawText(lx, y, bFont, "/", Graphics.TEXT_JUSTIFY_LEFT);
+        lx += slashW + slashPad;
+        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(lx, y, bFont, rideDistStr, Graphics.TEXT_JUSTIFY_LEFT);
 
-        // Crisp vector ▲ triangle vertically centered with digits (guaranteed on all WW & APAC firmwares)
-        var triMidX = x + (triW / 2);
-        var triBotY = y + _hEdge - 7;
+        // Right: ▲ 50m / 549m (right-aligned at BAR_RIGHT)
+        var rx = LayoutMetrics.BAR_RIGHT - rightW;
+        var triMidX = rx + (triW / 2);
+        var triBotY = y + bFontH - 6;
         var triTopY = triBotY - 7;
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.fillPolygon([[triMidX, triTopY], [x, triBotY], [x + triW, triBotY]]);
-        x += triW + triGap;
+        dc.fillPolygon([[triMidX, triTopY], [rx, triBotY], [rx + triW, triBotY]]);
+        rx += triW + triGap;
 
-        // 549m
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, y, _fEdge, ascStr, Graphics.TEXT_JUSTIFY_LEFT);
-        x += ascW + slashPad;
-
-        // /
+        dc.drawText(rx, y, bFont, lapAscStr, Graphics.TEXT_JUSTIFY_LEFT);
+        rx += lapAscW + slashPad;
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, y, _fEdge, "/", Graphics.TEXT_JUSTIFY_LEFT);
-        x += _wSlashEdge + slashPad;
-
-        // 2.0km
+        dc.drawText(rx, y, bFont, "/", Graphics.TEXT_JUSTIFY_LEFT);
+        rx += slashW + slashPad;
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, y, _fEdge, lapDistStr, Graphics.TEXT_JUSTIFY_LEFT);
+        dc.drawText(rx, y, bFont, totalAscStr, Graphics.TEXT_JUSTIFY_LEFT);
     }
 }

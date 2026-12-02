@@ -1,7 +1,7 @@
 import Toybox.Lang;
 import Toybox.Math;
 
-// GradeEngine: Distance-thinned 40m window grade estimator & Dynamic Grade Slash angle mapper.
+// GradeEngine: Distance-thinned 40m window grade estimator.
 // Distance-thinned sampling (>= 2m per slot across 40 slots = >= 80m history) guarantees
 // continuous grade readout even during very slow steep climbs (5.4 - 6.3 km/h).
 class GradeEngine {
@@ -11,10 +11,8 @@ class GradeEngine {
     private const MIN_SPEED_MPS = 1.5;    // ~5.4 km/h
     private const MAX_STEP_DIST_M = 150.0;
     private const MAX_STEP_ALT_M = 12.0;  // Reject barometer calibration / FIT seek jumps
-    private const MAX_GAP_MS = 5000;      // Reset after >5s pause to avoid barometer drift
+    private const MAX_GAP_MS = 5000;      // Reset after >5s gap to avoid barometer drift
     private const MAX_VALID_GRADE = 25.0;
-    private const MAX_SLOPE_PCT = 12.0;
-    private const MAX_VISUAL_DEG = 32.0;
 
     private var _distBuf as Array<Float> = new Array<Float>[BUF_SIZE];
     private var _altBuf as Array<Float> = new Array<Float>[BUF_SIZE];
@@ -27,7 +25,6 @@ class GradeEngine {
     private var _smoothedGrade as Float? = null;
 
     public var gradePercent as Float? = null;
-    public var slashAngleDeg as Float = 0.0;
 
     function reset() as Void {
         _idx = 0;
@@ -38,22 +35,22 @@ class GradeEngine {
         _lastTimerMs = -1;
         _smoothedGrade = null;
         gradePercent = null;
-        slashAngleDeg = 0.0;
     }
 
     function update(altitudeM as Float?, distanceM as Float?, speedMps as Float?, timerMs as Number?, isRecording as Boolean) as Void {
-        if (!isRecording || altitudeM == null || distanceM == null || speedMps == null) {
-            _smoothedGrade = null;
-            gradePercent = null;
+        if (!isRecording) {
+            // Break window completely on pause / Auto Pause so barometer drift during stop never pollutes resuming grade
+            reset();
             return;
         }
-        if (altitudeM != altitudeM || distanceM != distanceM || speedMps != speedMps) {
+        if (altitudeM == null || distanceM == null || speedMps == null ||
+            altitudeM != altitudeM || distanceM != distanceM || speedMps != speedMps) {
             _smoothedGrade = null;
             gradePercent = null;
             return;
         }
 
-        // Detect long pause (>10s) or time rollback
+        // Detect long gap (>5s) or time rollback
         if (timerMs != null) {
             if (_lastTimerMs >= 0) {
                 var dt = timerMs - _lastTimerMs;
@@ -112,8 +109,9 @@ class GradeEngine {
             var run = (runSq > 1.0) ? Math.sqrt(runSq).toFloat() : bestDist;
             var raw = (rise / run) * 100.0;
 
-            // Reject physically impossible spikes and clear stale grade rather than freezing
+            // Reject physically impossible spikes and clear stale smoothed state
             if (raw.abs() > MAX_VALID_GRADE) {
+                _smoothedGrade = null;
                 gradePercent = null;
                 return;
             }
@@ -124,11 +122,6 @@ class GradeEngine {
                 _smoothedGrade = ((_smoothedGrade as Float) * 0.65) + (raw * 0.35);
             }
             gradePercent = _smoothedGrade;
-
-            var clamped = _smoothedGrade as Float;
-            if (clamped > MAX_SLOPE_PCT) { clamped = MAX_SLOPE_PCT; }
-            if (clamped < -MAX_SLOPE_PCT) { clamped = -MAX_SLOPE_PCT; }
-            slashAngleDeg = (clamped / MAX_SLOPE_PCT) * MAX_VISUAL_DEG;
         } else {
             gradePercent = null;
         }

@@ -1,8 +1,8 @@
 import Toybox.Lang;
 import Toybox.Math;
 
-// LapEngine: Tracks per-lap time, distance, average speed, and time-weighted average power.
-// Supports mid-activity seeding (seedFrom) and exact fresh-info lap boundaries (markLap).
+// LapEngine: Tracks per-lap time, distance, ascent, average speed, and time-weighted average power.
+// Supports mid-activity seeding (seedFrom), pause baseline breaks, and clean fresh-info lap boundaries (markLap).
 class LapEngine {
     private const MAX_VALID_POWER = 2500;
     private const MAX_VALID_SPEED_MPS = 42.0;
@@ -10,6 +10,7 @@ class LapEngine {
 
     private var _lapStartTimerMs as Number = 0;
     private var _lapStartDistM as Float? = 0.0;
+    private var _lapStartAscentM as Number? = 0;
     private var _lapPowerWeightedSum as Double = 0.0d;
     private var _lapPowerTimeMs as Double = 0.0d;
     private var _lapValidDistM as Double = 0.0d;
@@ -18,16 +19,17 @@ class LapEngine {
     private var _lastDistM as Float? = null;
 
     private var _latestTimerMs as Number = 0;
-    private var _latestDistM as Float? = null;
 
     public var lapTimeSec as Number = 0;
     public var lapDistanceKm as Float? = null;
+    public var lapAscentM as Number? = null;
     public var lapAvgSpeedKmh as Float? = null;
     public var lapAvgPower as Number? = null;
 
     function resetAll() as Void {
         _lapStartTimerMs = 0;
         _lapStartDistM = 0.0;
+        _lapStartAscentM = 0;
         _lapPowerWeightedSum = 0.0d;
         _lapPowerTimeMs = 0.0d;
         _lapValidDistM = 0.0d;
@@ -35,63 +37,70 @@ class LapEngine {
         _lastTimerMs = -1;
         _lastDistM = null;
         _latestTimerMs = 0;
-        _latestDistM = null;
         lapTimeSec = 0;
         lapDistanceKm = null;
+        lapAscentM = null;
         lapAvgSpeedKmh = null;
         lapAvgPower = null;
     }
 
+    // Break segment integration baseline on pause without clearing lap totals
+    function onPause() as Void {
+        _lastTimerMs = -1;
+        _lastDistM = null;
+    }
+
     // Mid-activity takeover seeding: start lap baseline from current moment instead of 0
-    function seedFrom(tMs as Number?, distM as Float?) as Void {
+    function seedFrom(tMs as Number?, distM as Float?, ascentM as Number?) as Void {
         resetAll();
         _lapStartTimerMs = (tMs != null) ? tMs : 0;
         _lapStartDistM = distM;
-        _lastTimerMs = _lapStartTimerMs;
+        _lapStartAscentM = ascentM;
+        _lastTimerMs = (tMs != null) ? tMs : -1;
         _lastDistM = distM;
         _latestTimerMs = _lapStartTimerMs;
-        _latestDistM = distM;
         lapDistanceKm = (_lapStartDistM != null) ? 0.0 : null;
+        lapAscentM = (_lapStartAscentM != null) ? 0 : null;
     }
 
-    // Accepts fresh timerTime & elapsedDistance from Activity.getActivityInfo() at lap event
-    function markLap(freshTimerMs as Number?, freshDistM as Float?) as Void {
+    // Accepts fresh timerTime, elapsedDistance & totalAscent from Activity.getActivityInfo() at lap event.
+    // Missing fields remain null (never copy stale pre-lap snapshots) and seed from the first valid post-lap tick.
+    function markLap(freshTimerMs as Number?, freshDistM as Float?, freshAscentM as Number?) as Void {
         _lapStartTimerMs = (freshTimerMs != null) ? freshTimerMs : _latestTimerMs;
-        _lapStartDistM = (freshDistM != null) ? freshDistM : _latestDistM;
+        _lapStartDistM = freshDistM;
+        _lapStartAscentM = freshAscentM;
         _lapPowerWeightedSum = 0.0d;
         _lapPowerTimeMs = 0.0d;
         _lapValidDistM = 0.0d;
         _lapValidTimeMs = 0.0d;
-        _lastTimerMs = _lapStartTimerMs;
-        _lastDistM = _lapStartDistM;
+        _lastTimerMs = (freshTimerMs != null) ? freshTimerMs : -1;
+        _lastDistM = freshDistM;
         lapTimeSec = 0;
         lapDistanceKm = (_lapStartDistM != null) ? 0.0 : null;
+        lapAscentM = (_lapStartAscentM != null) ? 0 : null;
         lapAvgSpeedKmh = null;
         lapAvgPower = null;
     }
 
-    function update(timerMs as Number?, elapsedDistM as Float?, currentSpeedMps as Float?, currentPower as Number?, isRecording as Boolean) as Void {
+    function update(timerMs as Number?, elapsedDistM as Float?, currentSpeedMps as Float?, currentPower as Number?, totalAscentM as Number?, isRecording as Boolean) as Void {
+        if (!isRecording) {
+            onPause();
+        }
+
         if (timerMs != null) {
-            // Handle time rollback cleanly (e.g. FIT seek or new activity)
+            // Handle time rollback cleanly (e.g. FIT seek or new activity): full reset to avoid mixing old lap sums
             if (_lastTimerMs >= 0 && timerMs < _lastTimerMs) {
-                if (timerMs < _lapStartTimerMs) {
-                    _lapStartTimerMs = 0;
-                    _lapStartDistM = (elapsedDistM != null) ? elapsedDistM : 0.0;
-                    _lapPowerWeightedSum = 0.0d;
-                    _lapPowerTimeMs = 0.0d;
-                    _lapValidDistM = 0.0d;
-                    _lapValidTimeMs = 0.0d;
-                }
-                _lastTimerMs = timerMs;
-                _lastDistM = elapsedDistM;
+                resetAll();
+                _lapStartDistM = elapsedDistM;
+                _lapStartAscentM = totalAscentM;
             }
             _latestTimerMs = timerMs;
         }
-        if (elapsedDistM != null) {
-            _latestDistM = elapsedDistM;
-            if (_lapStartDistM == null) {
-                _lapStartDistM = elapsedDistM;
-            }
+        if (elapsedDistM != null && _lapStartDistM == null) {
+            _lapStartDistM = elapsedDistM;
+        }
+        if (totalAscentM != null && _lapStartAscentM == null) {
+            _lapStartAscentM = totalAscentM;
         }
 
         var lapMs = _latestTimerMs - _lapStartTimerMs;
@@ -106,21 +115,20 @@ class LapEngine {
             lapDistanceKm = null;
         }
 
-        // Accumulate time-weighted lap power & spike-filtered distance/time lap avg speed
+        if (totalAscentM != null && _lapStartAscentM != null) {
+            var dAsc = (totalAscentM as Number) - (_lapStartAscentM as Number);
+            if (dAsc < 0) { dAsc = 0; }
+            lapAscentM = dAsc;
+        } else {
+            lapAscentM = null;
+        }
+
+        // Accumulate time-weighted lap power & spike-filtered segment distance/time lap avg speed
         if (isRecording && timerMs != null && timerMs > 0) {
             if (_lastTimerMs < 0) {
-                // First recording tick: use 1000ms nominal weight if speed/power valid
+                // First recording tick or first tick after pause: seed clean baseline without fake nominal weight
                 _lastTimerMs = timerMs;
                 _lastDistM = elapsedDistM;
-                if (currentPower != null && currentPower >= 0 && currentPower <= MAX_VALID_POWER) {
-                    _lapPowerWeightedSum += currentPower.toDouble() * 1000.0d;
-                    _lapPowerTimeMs += 1000.0d;
-                }
-                if (currentSpeedMps != null && currentSpeedMps == currentSpeedMps &&
-                    currentSpeedMps >= 0.0 && currentSpeedMps <= MAX_VALID_SPEED_MPS) {
-                    _lapValidDistM += currentSpeedMps.toDouble();
-                    _lapValidTimeMs += 1000.0d;
-                }
             } else if (timerMs > _lastTimerMs) {
                 var dtMs = timerMs - _lastTimerMs;
                 var prevDist = _lastDistM;
