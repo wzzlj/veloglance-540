@@ -81,13 +81,23 @@ class PowerEngine {
     }
 
     function update(currentPower as Number?, timerMs as Number?, isRecording as Boolean) as Void {
+        // When paused / before start: keep live 3s/1s display power working so riders can verify
+        // power meter wake-up before rolling out, while FREEZING (not wiping!) the 30s NP rolling buffer
+        // so Auto Pause at traffic lights never drops 29s of post-stop acceleration from NP.
         if (!isRecording || timerMs == null) {
-            resetShortWindow();
-            resetRolling30();
-            if (normalizedPower != null) {
-                npStale = true;
-            }
             _lastTimerMs = -1;
+            _idx3 = 0;
+            _cnt3 = 0;
+            if (currentPower == null || currentPower < 0 || currentPower > MAX_VALID_POWER) {
+                resetShortWindow();
+            } else {
+                displayPower = currentPower;
+                if (currentPower > 0 && _ftp != null) {
+                    currentZone = resolveZoneWithHysteresis(currentPower.toFloat(), currentZone);
+                } else {
+                    currentZone = 0;
+                }
+            }
             return;
         }
 

@@ -78,7 +78,14 @@ module SpeedSanityTest {
             logger.error("Expected lapAscentM=4 after +4m climb, got: " + lap.lapAscentM);
             return false;
         }
-        logger.debug("Lap fresh & null boundary passed");
+        // Pause & resume inside lap must keep lapAvgSpeedKmh exact (lapDist / lapTime = 20m / 3s = 24.0 km/h)
+        lap.update(6000, 140.0, 0.0, 0, 34, false);
+        lap.update(7000, 150.0, 10.0, 200, 34, true);
+        if (lap.lapAvgSpeedKmh == null || ((lap.lapAvgSpeedKmh as Float) - 24.0).abs() > 0.2) {
+            logger.error("Expected pause-resilient exact lapAvgSpeedKmh ~24.0, got: " + lap.lapAvgSpeedKmh);
+            return false;
+        }
+        logger.debug("Lap fresh, null boundary & pause-resilient avg passed");
         return true;
     }
 
@@ -104,10 +111,22 @@ module SpeedSanityTest {
             logger.error("Expected 2s-bucketed NP=300 & Z6 (300/245=1.22), got NP=" + pe.normalizedPower + " Z=" + pe.currentZone);
             return false;
         }
-        // Raising FTP to 400W immediately drops currentZone from Z6 -> Z2 without waiting for compute()
+        // Auto Pause MUST freeze 30s NP buffer (npStale stays false) & keep live displayPower visible
+        pe.update(180, 32000, false);
+        if (pe.displayPower != 180 || pe.npStale) {
+            logger.error("Expected pause to keep live displayPower=180 and freeze NP without marking stale");
+            return false;
+        }
+        // Resume immediately updates NP on first tick (no 29s loss after red light)
+        pe.update(400, 33000, true);
+        if (pe.npStale || pe.normalizedPower == null || (pe.normalizedPower as Number) <= 300) {
+            logger.error("Expected NP to immediately reflect post-pause 400W without 30s re-warmup");
+            return false;
+        }
+        // Raising FTP to 400W immediately drops currentZone from Z6 -> Z4 without waiting for compute()
         pe.setConfig(400, 3);
-        if (pe.currentZone != 2) {
-            logger.error("Expected immediate zone refresh to Z2 after FTP=400, got: " + pe.currentZone);
+        if (pe.currentZone != 4) {
+            logger.error("Expected immediate zone refresh to Z4 (400/400) after FTP=400, got: " + pe.currentZone);
             return false;
         }
         // Time rollback must clear old NP and immediately recover live power
@@ -171,32 +190,32 @@ module SpeedSanityTest {
     (:test)
     function testGradeSlowClimbPauseAndJumpGuard(logger as Test.Logger) as Boolean {
         var ge = new GradeEngine();
-        // Slow steep climb at 1.6 m/s (5.76 km/h), 10% grade
+        // Slow steep climb at 1.0 m/s (3.6 km/h, 15% wall!) must still compute ~15% grade
         var dist = 0.0;
         var alt = 100.0;
-        for (var s = 1; s <= 35; s += 1) {
-            dist += 1.6;
-            alt += 0.16; // 10% grade
-            ge.update(alt, dist, 1.6, s * 1000, true);
+        for (var s = 1; s <= 50; s += 1) {
+            dist += 1.0;
+            alt += 0.15; // 15% grade
+            ge.update(alt, dist, 1.0, s * 1000, true);
         }
-        if (ge.gradePercent == null || ((ge.gradePercent as Float) - 10.0).abs() > 1.0) {
-            logger.error("Expected ~10% grade during 5.76 km/h slow climb");
+        if (ge.gradePercent == null || ((ge.gradePercent as Float) - 15.0).abs() > 1.0) {
+            logger.error("Expected ~15% grade during 3.6 km/h steep climb");
             return false;
         }
         // Auto Pause (!isRecording) MUST clear buffer so resuming does not reuse pre-stop slope
-        ge.update(alt, dist, 0.0, 35000, false);
-        ge.update(alt + 0.16, dist + 2.0, 2.0, 36000, true);
+        ge.update(alt, dist, 0.0, 50000, false);
+        ge.update(alt + 0.15, dist + 2.0, 2.0, 51000, true);
         if (ge.gradePercent != null) {
             logger.error("Expected Auto Pause to reset grade buffer until 40m post-resume");
             return false;
         }
         // Barometer calibration jump (+20m in 1s) must reset and clear stale grade
-        for (var s2 = 37; s2 <= 70; s2 += 1) {
+        for (var s2 = 52; s2 <= 85; s2 += 1) {
             dist += 2.0;
             alt += 0.2;
             ge.update(alt, dist, 2.0, s2 * 1000, true);
         }
-        ge.update(alt + 20.0, dist + 2.0, 2.0, 71000, true);
+        ge.update(alt + 20.0, dist + 2.0, 2.0, 86000, true);
         if (ge.gradePercent != null) {
             logger.error("Expected barometer jump to reset stale grade");
             return false;

@@ -8,7 +8,7 @@ class GradeEngine {
     private const BUF_SIZE = 40;
     private const MIN_SAMPLE_STEP_M = 2.0;
     private const WINDOW_M = 40.0;
-    private const MIN_SPEED_MPS = 1.5;    // ~5.4 km/h
+    private const MIN_SPEED_MPS = 0.8;    // ~2.9 km/h (keeps steep 12-18% slow climbs active while filtering stops)
     private const MAX_STEP_DIST_M = 150.0;
     private const MAX_STEP_ALT_M = 12.0;  // Reject barometer calibration / FIT seek jumps
     private const MAX_GAP_MS = 5000;      // Reset after >5s gap to avoid barometer drift

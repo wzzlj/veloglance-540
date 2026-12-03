@@ -1,4 +1,4 @@
-# VeloGlance 540 `v2.0`
+# VeloGlance 540 `v2.0.1`
 
 专为 **Garmin Edge 540**（`246 × 322 px` MIP 反射屏）打造的瑞士排印风格 Connect IQ 全屏数据字段（Complex DataField）。以**高对比度、低认知负担、一瞥即读**为核心，覆盖功率区间、W′ 无氧余额、红绿配速差值、ClimbPro 风格坡度楔形、心率区间内嵌图标与单圈统计。
 
@@ -62,8 +62,8 @@ veloglance-540/
 │   ├── resources/                   # 英文配置项、字符串与图标
 │   ├── resources-zhs/               # 简体中文配置项字符串
 │   └── bin/
-│       ├── VeloGlance.prg           # v2.0.0 Release 侧载成品（25 KB）
-│       └── VeloGlance-v2.0.iq       # v2.0.0 Connect IQ 商店发布包（24 KB）
+│       ├── VeloGlance.prg           # v2.0.1 Release 侧载成品（25 KB）
+│       └── VeloGlance-v2.0.1.iq     # v2.0.1 Connect IQ 商店发布包（24 KB）
 ├── prototype/                       # 离线交互式 246x322 像素设计工作台
 ├── design-demos/                    # 早期视觉方向探索（A / B / C）
 └── docs/                            # 设计规范、像素预算、模拟图资源与代码审查记录

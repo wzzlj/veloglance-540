@@ -88,8 +88,8 @@ class LapEngine {
         }
 
         if (timerMs != null) {
-            // Handle time rollback cleanly (e.g. FIT seek or new activity): full reset to avoid mixing old lap sums
-            if (_lastTimerMs >= 0 && timerMs < _lastTimerMs) {
+            // Check rollback against _latestTimerMs (not _lastTimerMs, which pause resets to -1)
+            if (_latestTimerMs > 0 && timerMs < _latestTimerMs) {
                 resetAll();
                 _lapStartDistM = elapsedDistM;
                 _lapStartAscentM = totalAscentM;
@@ -107,8 +107,9 @@ class LapEngine {
         if (lapMs < 0) { lapMs = 0; }
         lapTimeSec = lapMs / 1000;
 
+        var lapDistM = -1.0;
         if (elapsedDistM != null && _lapStartDistM != null) {
-            var lapDistM = elapsedDistM - (_lapStartDistM as Float);
+            lapDistM = elapsedDistM - (_lapStartDistM as Float);
             if (lapDistM < 0.0) { lapDistM = 0.0; }
             lapDistanceKm = lapDistM / 1000.0;
         } else {
@@ -126,9 +127,14 @@ class LapEngine {
         // Accumulate time-weighted lap power & spike-filtered segment distance/time lap avg speed
         if (isRecording && timerMs != null && timerMs > 0) {
             if (_lastTimerMs < 0) {
-                // First recording tick or first tick after pause: seed clean baseline without fake nominal weight
+                // First recording tick or first tick after pause: seed distance baseline without synthetic speed,
+                // but include the active 1s power sample so post-pause accelerations are not dropped from LP power
                 _lastTimerMs = timerMs;
                 _lastDistM = elapsedDistM;
+                if (currentPower != null && currentPower >= 0 && currentPower <= MAX_VALID_POWER) {
+                    _lapPowerWeightedSum += currentPower.toDouble() * 1000.0d;
+                    _lapPowerTimeMs += 1000.0d;
+                }
             } else if (timerMs > _lastTimerMs) {
                 var dtMs = timerMs - _lastTimerMs;
                 var prevDist = _lastDistM;
@@ -168,10 +174,22 @@ class LapEngine {
             lapAvgPower = null;
         }
 
-        if (_lapValidTimeMs > 0.0d) {
-            lapAvgSpeedKmh = ((_lapValidDistM / (_lapValidTimeMs / 1000.0d)) * 3.6d).toFloat();
-        } else {
-            lapAvgSpeedKmh = null;
+        // Prefer exact lapDistance / lapTime (matches Edge 540 native Lap Avg Speed across pauses/gaps);
+        // fall back to spike-filtered segment accumulator if distance jumped > 42 m/s or lap < 1s.
+        var usedExactLapAvg = false;
+        if (lapDistM >= 0.0 && lapMs >= 1000) {
+            var exactMps = lapDistM.toDouble() / (lapMs.toDouble() / 1000.0d);
+            if (exactMps >= 0.0d && exactMps <= MAX_VALID_SPEED_MPS.toDouble()) {
+                lapAvgSpeedKmh = (exactMps * 3.6d).toFloat();
+                usedExactLapAvg = true;
+            }
+        }
+        if (!usedExactLapAvg) {
+            if (_lapValidTimeMs > 0.0d) {
+                lapAvgSpeedKmh = ((_lapValidDistM / (_lapValidTimeMs / 1000.0d)) * 3.6d).toFloat();
+            } else {
+                lapAvgSpeedKmh = null;
+            }
         }
     }
 }

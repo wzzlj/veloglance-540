@@ -47,6 +47,7 @@ class VeloGlanceView extends WatchUi.DataField {
     private var _rideValidDistM as Double = 0.0d;
     private var _rideValidTimeMs as Double = 0.0d;
     private var _lastSpeedTimerMs as Number = -1;
+    private var _maxSeenTimerMs as Number = -1;
     private var _lastRideDistM as Float? = null;
     private var _baselineReady as Boolean = false;
     private var _lapExplicitlyMarked as Boolean = false;
@@ -283,6 +284,7 @@ class VeloGlanceView extends WatchUi.DataField {
         _rideValidDistM = 0.0d;
         _rideValidTimeMs = 0.0d;
         _lastSpeedTimerMs = -1;
+        _maxSeenTimerMs = -1;
         _lastRideDistM = null;
         _baselineReady = false;
         _lapExplicitlyMarked = false;
@@ -298,6 +300,11 @@ class VeloGlanceView extends WatchUi.DataField {
         _timerSec = 0;
         _heartPulse = false;
         _crankStep = 0;
+    }
+
+    function onTimerStart() as Void {
+        // Refresh HR zones once the cycling activity context is active
+        loadHrZones();
     }
 
     function onTimerLap() as Void {
@@ -324,18 +331,24 @@ class VeloGlanceView extends WatchUi.DataField {
         var isRecording = (timerState == Activity.TIMER_STATE_ON);
         var timerMs = info.timerTime;
 
-        // Unified rollback / new-activity reset across ALL engines and cached display state
-        if (timerMs != null && ((timerMs == 0 && _lastSpeedTimerMs > 0) || (_lastSpeedTimerMs >= 0 && timerMs < _lastSpeedTimerMs))) {
-            resetActivityState();
+        // Unified rollback / new-activity reset using pause-independent _maxSeenTimerMs
+        if (timerMs != null) {
+            if (_maxSeenTimerMs > 0 && timerMs < _maxSeenTimerMs) {
+                resetActivityState();
+            }
+            if (timerMs > _maxSeenTimerMs) {
+                _maxSeenTimerMs = timerMs;
+            }
         }
 
         _timerSec = (timerMs != null) ? (timerMs / 1000) : 0;
 
-        // First-compute baseline seeding (never overwrite an explicit Lap event that arrived first)
+        // First-compute baseline seeding (never overwrite an explicit Lap event that arrived first;
+        // allow 5s grace at ride start so brief screen switches on Lap 1 never offset lap time/dist)
         if (!_baselineReady && timerMs != null) {
             _baselineReady = true;
             if (!_lapExplicitlyMarked) {
-                if (timerMs > 2000) {
+                if (timerMs > 5000) {
                     _lapEngine.seedFrom(timerMs, info.elapsedDistance, info.totalAscent);
                 } else {
                     _lapEngine.resetAll();
@@ -386,15 +399,35 @@ class VeloGlanceView extends WatchUi.DataField {
             }
         }
 
-        if (_rideValidTimeMs > 0.0d) {
-            _avgSpeedKmh = ((_rideValidDistM / (_rideValidTimeMs / 1000.0d)) * 3.6d).toFloat();
-        } else {
-            _avgSpeedKmh = null;
+        // Ride AVG Speed:
+        // 1. Primary: Garmin native info.averageSpeed (exact match with Edge 540 Avg Speed across pauses/reloads)
+        // 2. Secondary: elapsedDistance / timerTime (when valid & <= 42 m/s)
+        // 3. Fallback: spike-filtered local segment accumulator (guards against simulator FIT seek spikes)
+        var usedNativeAvg = false;
+        var nativeAvg = info.averageSpeed;
+        if (timerMs != null && timerMs >= 1000 && isValidSpeedMps(nativeAvg)) {
+            _avgSpeedKmh = (nativeAvg as Float) * 3.6;
+            usedNativeAvg = true;
+        } else if (timerMs != null && timerMs >= 1000 && info.elapsedDistance != null) {
+            var calcMps = ((info.elapsedDistance as Float).toDouble() / (timerMs.toDouble() / 1000.0d)).toFloat();
+            if (isValidSpeedMps(calcMps)) {
+                _avgSpeedKmh = calcMps * 3.6;
+                usedNativeAvg = true;
+            }
+        }
+        if (!usedNativeAvg) {
+            if (_rideValidTimeMs > 0.0d) {
+                _avgSpeedKmh = ((_rideValidDistM / (_rideValidTimeMs / 1000.0d)) * 3.6d).toFloat();
+            } else {
+                _avgSpeedKmh = null;
+            }
         }
 
-        // Gate D3 on actual valid speed coverage >= 60s (prevents misleading delta right after mid-activity load)
-        if (isRecording && _rideValidTimeMs >= LayoutMetrics.D3_MIN_TIMER_MS.toDouble() &&
-            _speedKmh != null && _avgSpeedKmh != null) {
+        // Gate D3 on >= 60s full-ride timer (when native avg is active) or >= 60s local coverage (fallback)
+        var d3Ready = usedNativeAvg
+            ? (timerMs != null && timerMs >= LayoutMetrics.D3_MIN_TIMER_MS)
+            : (_rideValidTimeMs >= LayoutMetrics.D3_MIN_TIMER_MS.toDouble());
+        if (isRecording && d3Ready && _speedKmh != null && _avgSpeedKmh != null) {
             _speedDeltaKmh = (_speedKmh as Float) - (_avgSpeedKmh as Float);
             _showD3 = true;
         } else {
