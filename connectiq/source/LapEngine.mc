@@ -2,7 +2,8 @@ import Toybox.Lang;
 import Toybox.Math;
 
 // LapEngine: Tracks per-lap time, distance, ascent, average speed, and time-weighted average power.
-// Supports mid-activity seeding (seedFrom), pause baseline breaks, and clean fresh-info lap boundaries (markLap).
+// On Lap 1 (unseeded), aligns Lap Avg Power directly with Edge 540 native info.averagePower;
+// on Lap 2+, uses pause-resilient, snap-back-safe time-weighted accumulation.
 class LapEngine {
     private const MAX_VALID_POWER = 2500;
     private const MAX_VALID_SPEED_MPS = 42.0;
@@ -17,6 +18,8 @@ class LapEngine {
     private var _lapValidTimeMs as Double = 0.0d;
     private var _lastTimerMs as Number = -1;
     private var _lastDistM as Float? = null;
+    private var _wasPaused as Boolean = false;
+    private var _isLap1Unseeded as Boolean = true;
 
     private var _latestTimerMs as Number = 0;
 
@@ -36,6 +39,8 @@ class LapEngine {
         _lapValidTimeMs = 0.0d;
         _lastTimerMs = -1;
         _lastDistM = null;
+        _wasPaused = false;
+        _isLap1Unseeded = true;
         _latestTimerMs = 0;
         lapTimeSec = 0;
         lapDistanceKm = null;
@@ -44,15 +49,16 @@ class LapEngine {
         lapAvgPower = null;
     }
 
-    // Break segment integration baseline on pause without clearing lap totals
+    // Preserve high-water _lastTimerMs across pause so <=10s Auto Pause snap-backs never double-count power
     function onPause() as Void {
-        _lastTimerMs = -1;
+        _wasPaused = true;
         _lastDistM = null;
     }
 
     // Mid-activity takeover seeding: start lap baseline from current moment instead of 0
     function seedFrom(tMs as Number?, distM as Float?, ascentM as Number?) as Void {
         resetAll();
+        _isLap1Unseeded = false;
         _lapStartTimerMs = (tMs != null) ? tMs : 0;
         _lapStartDistM = distM;
         _lapStartAscentM = ascentM;
@@ -66,6 +72,7 @@ class LapEngine {
     // Accepts fresh timerTime, elapsedDistance & totalAscent from Activity.getActivityInfo() at lap event.
     // Missing fields remain null (never copy stale pre-lap snapshots) and seed from the first valid post-lap tick.
     function markLap(freshTimerMs as Number?, freshDistM as Float?, freshAscentM as Number?) as Void {
+        _isLap1Unseeded = false;
         _lapStartTimerMs = (freshTimerMs != null) ? freshTimerMs : _latestTimerMs;
         _lapStartDistM = freshDistM;
         _lapStartAscentM = freshAscentM;
@@ -75,6 +82,7 @@ class LapEngine {
         _lapValidTimeMs = 0.0d;
         _lastTimerMs = (freshTimerMs != null) ? freshTimerMs : -1;
         _lastDistM = freshDistM;
+        _wasPaused = false;
         lapTimeSec = 0;
         lapDistanceKm = (_lapStartDistM != null) ? 0.0 : null;
         lapAscentM = (_lapStartAscentM != null) ? 0 : null;
@@ -82,19 +90,67 @@ class LapEngine {
         lapAvgPower = null;
     }
 
-    function update(timerMs as Number?, elapsedDistM as Float?, currentSpeedMps as Float?, currentPower as Number?, totalAscentM as Number?, isRecording as Boolean) as Void {
+    function exportState() as Array<Object?> {
+        return [
+            _lapStartTimerMs,
+            _lapStartDistM,
+            _lapStartAscentM,
+            _lapPowerWeightedSum,
+            _lapPowerTimeMs,
+            _isLap1Unseeded,
+            _lastTimerMs
+        ];
+    }
+
+    function restoreState(
+        startTimerMs as Number?,
+        startDistM as Float?,
+        startAscentM as Number?,
+        pwrSum as Double?,
+        pwrTimeMs as Double?,
+        isLap1 as Boolean?,
+        lastTimerMs as Number?
+    ) as Void {
+        resetAll();
+        _lapStartTimerMs = (startTimerMs != null && startTimerMs >= 0) ? startTimerMs : 0;
+        _lapStartDistM = startDistM;
+        _lapStartAscentM = startAscentM;
+        _lapPowerWeightedSum = (pwrSum != null && pwrSum >= 0.0d) ? pwrSum : 0.0d;
+        _lapPowerTimeMs = (pwrTimeMs != null && pwrTimeMs >= 0.0d) ? pwrTimeMs : 0.0d;
+        _isLap1Unseeded = (isLap1 != null) ? isLap1 : false;
+        _lastTimerMs = (lastTimerMs != null && lastTimerMs >= 0) ? lastTimerMs : _lapStartTimerMs;
+        _latestTimerMs = _lastTimerMs;
+        _wasPaused = true;
+        if (_lapPowerTimeMs > 0.0d) {
+            lapAvgPower = Math.round(_lapPowerWeightedSum / _lapPowerTimeMs).toNumber();
+        }
+    }
+
+    function update(
+        timerMs as Number?,
+        elapsedDistM as Float?,
+        currentSpeedMps as Float?,
+        nativeAvgSpeedMps as Float?,
+        currentPower as Number?,
+        nativeAvgPower as Number?,
+        totalAscentM as Number?,
+        isRecording as Boolean
+    ) as Void {
         if (!isRecording) {
             onPause();
         }
 
         if (timerMs != null) {
-            // Check rollback against _latestTimerMs (not _lastTimerMs, which pause resets to -1)
-            if (_latestTimerMs > 0 && timerMs < _latestTimerMs) {
+            // Check real rollback (> 10s or reset to 0) against _latestTimerMs;
+            // ignore minor <= 10s Auto Pause timer snap-backs so lap totals are never wiped mid-ride!
+            if (_latestTimerMs > 0 && (timerMs == 0 || (_latestTimerMs - timerMs) > 10000)) {
                 resetAll();
                 _lapStartDistM = elapsedDistM;
                 _lapStartAscentM = totalAscentM;
             }
-            _latestTimerMs = timerMs;
+            if (timerMs > _latestTimerMs) {
+                _latestTimerMs = timerMs;
+            }
         }
         if (elapsedDistM != null && _lapStartDistM == null) {
             _lapStartDistM = elapsedDistM;
@@ -103,7 +159,9 @@ class LapEngine {
             _lapStartAscentM = totalAscentM;
         }
 
-        var lapMs = _latestTimerMs - _lapStartTimerMs;
+        // Use live timerMs so lapTime stays strictly aligned with top-bar rideTime during Auto Pause snap-backs
+        var curTimerMs = (timerMs != null) ? timerMs : _latestTimerMs;
+        var lapMs = curTimerMs - _lapStartTimerMs;
         if (lapMs < 0) { lapMs = 0; }
         lapTimeSec = lapMs / 1000;
 
@@ -127,10 +185,9 @@ class LapEngine {
         // Accumulate time-weighted lap power & spike-filtered segment distance/time lap avg speed
         if (isRecording && timerMs != null && timerMs > 0) {
             if (_lastTimerMs < 0) {
-                // First recording tick or first tick after pause: seed distance baseline without synthetic speed,
-                // but include the active 1s power sample so post-pause accelerations are not dropped from LP power
                 _lastTimerMs = timerMs;
                 _lastDistM = elapsedDistM;
+                _wasPaused = false;
                 if (currentPower != null && currentPower >= 0 && currentPower <= MAX_VALID_POWER) {
                     _lapPowerWeightedSum += currentPower.toDouble() * 1000.0d;
                     _lapPowerTimeMs += 1000.0d;
@@ -141,15 +198,21 @@ class LapEngine {
                 _lastTimerMs = timerMs;
                 _lastDistM = elapsedDistM;
 
-                if (dtMs <= MAX_DT_MS) {
+                if (_wasPaused) {
+                    // Clean post-pause resume past high-water mark: include active 1s power without bridging paused distance
+                    _wasPaused = false;
+                    if (currentPower != null && currentPower >= 0 && currentPower <= MAX_VALID_POWER) {
+                        var resumeMs = (dtMs <= MAX_DT_MS) ? dtMs.toDouble() : 1000.0d;
+                        _lapPowerWeightedSum += currentPower.toDouble() * resumeMs;
+                        _lapPowerTimeMs += resumeMs;
+                    }
+                } else if (dtMs <= MAX_DT_MS) {
                     var dtSec = dtMs.toDouble() / 1000.0d;
                     if (currentPower != null && currentPower >= 0 && currentPower <= MAX_VALID_POWER) {
                         _lapPowerWeightedSum += currentPower.toDouble() * dtMs.toDouble();
                         _lapPowerTimeMs += dtMs.toDouble();
                     }
 
-                    // Prefer segment delta-distance (consistent with distance/time) with spike filter;
-                    // fall back to currentSpeed * dt when elapsedDistance is unavailable
                     var usedDeltaDist = false;
                     if (elapsedDistM != null && prevDist != null) {
                         var dDist = (elapsedDistM - (prevDist as Float)).toDouble();
@@ -166,18 +229,30 @@ class LapEngine {
                     }
                 }
             }
+            // Note: when timerMs <= _lastTimerMs (Auto Pause snap-back), skip accumulation cleanly!
         }
 
-        if (_lapPowerTimeMs > 0.0d) {
+        // Lap Avg Power: On Lap 1 (unseeded), align 100% with Edge 540 native info.averagePower;
+        // on Lap 2+ (or when nativeAvgPower is null), use local snap-back-safe time-weighted average.
+        if (_isLap1Unseeded && nativeAvgPower != null && nativeAvgPower >= 0 && nativeAvgPower <= MAX_VALID_POWER) {
+            lapAvgPower = nativeAvgPower;
+        } else if (_lapPowerTimeMs > 0.0d) {
             lapAvgPower = Math.round(_lapPowerWeightedSum / _lapPowerTimeMs).toNumber();
         } else {
             lapAvgPower = null;
         }
 
-        // Prefer exact lapDistance / lapTime (matches Edge 540 native Lap Avg Speed across pauses/gaps);
-        // fall back to spike-filtered segment accumulator if distance jumped > 42 m/s or lap < 1s.
+        // Lap Avg Speed:
+        // 1. On Lap 1 (unseeded), align 100% with Edge 540 native info.averageSpeed (prevents LP/AVG 0.1 mismatch)
+        // 2. On Lap 2+, prefer exact lapDistance / lapTime across pauses/gaps
+        // 3. Fallback: spike-filtered segment accumulator
         var usedExactLapAvg = false;
-        if (lapDistM >= 0.0 && lapMs >= 1000) {
+        if (_isLap1Unseeded && timerMs != null && timerMs >= 1000 &&
+            nativeAvgSpeedMps != null && nativeAvgSpeedMps == nativeAvgSpeedMps &&
+            nativeAvgSpeedMps >= 0.0 && nativeAvgSpeedMps <= MAX_VALID_SPEED_MPS) {
+            lapAvgSpeedKmh = (nativeAvgSpeedMps as Float) * 3.6;
+            usedExactLapAvg = true;
+        } else if (lapDistM >= 0.0 && lapMs >= 1000) {
             var exactMps = lapDistM.toDouble() / (lapMs.toDouble() / 1000.0d);
             if (exactMps >= 0.0d && exactMps <= MAX_VALID_SPEED_MPS.toDouble()) {
                 lapAvgSpeedKmh = (exactMps * 3.6d).toFloat();

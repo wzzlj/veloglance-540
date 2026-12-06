@@ -75,6 +75,15 @@ module LayoutMetrics {
     const W4_BG = 0xC63A30;
     const W4_FG = 0xFFFFFF;
 
+    // 5-zone HR heart icon colors (Z1..Z5, deep saturated for crisp white digit contrast on MIP)
+    const HR_ZONE_COLORS = [
+        0x6E7175, // Z1 Warm-up    (Slate Gray)
+        0x2B73B3, // Z2 Endurance  (Cobalt Blue)
+        0x2E8540, // Z3 Aerobic    (Forest Green)
+        0xD46B17, // Z4 Threshold  (Burnt Orange)
+        0xC63229  // Z5 Maximum    (Crimson Red)
+    ];
+
     // P2 fallback zone colors (Z1..Z7)
     const ZONE_COLORS = [
         0x888888, // Z1 Recovery    <= 55%

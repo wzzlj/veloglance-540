@@ -2,12 +2,12 @@ import Toybox.Lang;
 import Toybox.Math;
 
 // GradeEngine: Distance-thinned 40m window grade estimator.
-// Distance-thinned sampling (>= 2m per slot across 40 slots = >= 80m history) guarantees
-// continuous grade readout even during very slow steep climbs (5.4 - 6.3 km/h).
+// Resilient to brief 1s sensor nulls, tiny GPS distance jitter, and <=10s Auto Pause snap-backs,
+// while still resetting cleanly on real stops, long gaps, or barometer calibration jumps.
 class GradeEngine {
     private const BUF_SIZE = 40;
     private const MIN_SAMPLE_STEP_M = 2.0;
-    private const WINDOW_M = 40.0;
+    private const WINDOW_M = 25.0;        // Faster 25m window (~35-40% snappier climb response, closer to Edge 540 native)
     private const MIN_SPEED_MPS = 0.8;    // ~2.9 km/h (keeps steep 12-18% slow climbs active while filtering stops)
     private const MAX_STEP_DIST_M = 150.0;
     private const MAX_STEP_ALT_M = 12.0;  // Reject barometer calibration / FIT seek jumps
@@ -43,30 +43,34 @@ class GradeEngine {
             reset();
             return;
         }
+        // Single-tick sensor null/NaN glitch: ignore frame without wiping the 40m buffer (long outages hit MAX_GAP_MS)
         if (altitudeM == null || distanceM == null || speedMps == null ||
             altitudeM != altitudeM || distanceM != distanceM || speedMps != speedMps) {
-            _smoothedGrade = null;
-            gradePercent = null;
             return;
         }
 
-        // Detect long gap (>5s) or time rollback
+        // Detect real time rollback (>10s) or long gap (>5s); ignore minor <=10s snap-backs / duplicate ticks
         if (timerMs != null) {
             if (_lastTimerMs >= 0) {
                 var dt = timerMs - _lastTimerMs;
-                if (dt < 0 || dt > MAX_GAP_MS) {
+                if (dt < -10000 || dt > MAX_GAP_MS) {
                     reset();
+                } else if (dt <= 0) {
+                    return;
                 }
             }
             _lastTimerMs = timerMs;
         }
 
-        // Detect distance rollback, FIT seek, or sudden barometer calibration jump
+        // Detect real distance rollback (<-10m), FIT seek (>150m), or barometer calibration jump (>12m);
+        // ignore tiny GPS/wheel-sensor negative jitter (-0.1m..-10m) without wiping 40m history
         if (_lastDist != null && _lastAlt != null) {
             var dStep = distanceM - (_lastDist as Float);
             var aStep = (altitudeM - (_lastAlt as Float)).abs();
-            if (dStep < 0.0 || dStep > MAX_STEP_DIST_M || aStep > MAX_STEP_ALT_M) {
+            if (dStep < -10.0 || dStep > MAX_STEP_DIST_M || aStep > MAX_STEP_ALT_M) {
                 reset();
+            } else if (dStep < 0.0) {
+                return;
             }
         }
         _lastDist = distanceM;
@@ -119,7 +123,7 @@ class GradeEngine {
             if (_smoothedGrade == null) {
                 _smoothedGrade = raw;
             } else {
-                _smoothedGrade = ((_smoothedGrade as Float) * 0.65) + (raw * 0.35);
+                _smoothedGrade = ((_smoothedGrade as Float) * 0.55) + (raw * 0.45);
             }
             gradePercent = _smoothedGrade;
         } else {

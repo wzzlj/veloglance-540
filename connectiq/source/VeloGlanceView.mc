@@ -1,9 +1,11 @@
 import Toybox.Activity;
 import Toybox.Application.Properties;
+import Toybox.Application.Storage;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.Math;
 import Toybox.System;
+import Toybox.Time;
 import Toybox.UserProfile;
 import Toybox.WatchUi;
 
@@ -25,6 +27,7 @@ class VeloGlanceView extends WatchUi.DataField {
     private var _fSubVal as Graphics.FontType = Graphics.FONT_MEDIUM;
     private var _fSpdSub as Graphics.FontType = Graphics.FONT_MEDIUM;
     private var _fEdge as Graphics.FontType = Graphics.FONT_MEDIUM;
+    private var _fBottom as Graphics.FontType = Graphics.FONT_SMALL;
     private var _fLbl as Graphics.FontType = Graphics.FONT_SMALL;
     private var _fHrZone as Graphics.FontType = Graphics.FONT_XTINY;
     private var _fMicro as Graphics.FontType = Graphics.FONT_XTINY;
@@ -51,11 +54,10 @@ class VeloGlanceView extends WatchUi.DataField {
     private var _lastRideDistM as Float? = null;
     private var _baselineReady as Boolean = false;
     private var _lapExplicitlyMarked as Boolean = false;
+    private var _lastCheckpointMs as Number = -1;
+    private const CHECKPOINT_KEY = "vg_ckpt_v1";
+    private const CHECKPOINT_INTERVAL_MS = 30000;
     private var _is24Hour as Boolean = true;
-    private var _heartPulse as Boolean = false;
-    private var _crankStep as Number = 0; // 0..5 -> precomputed 60-deg enlarged crank arm offsets
-    private const CRANK_DX = [6, 11, 6, -6, -11, -6];
-    private const CRANK_DY = [-10, 0, 10, 10, 0, -10];
 
     // Cached canvas size, font heights, constant label widths & measurement-driven Y coordinates
     private var _metricsCached as Boolean = false;
@@ -76,8 +78,9 @@ class VeloGlanceView extends WatchUi.DataField {
     private var _hSubVal as Number = 18;
     private var _hSpdSub as Number = 18;
     private var _hEdge as Number = 18;
+    private var _hBottom as Number = 16;
     private var _hLbl as Number = 12;
-    private var _hHrZone as Number = 13;
+    private var _hHrZone as Number = 14;
     private var _hMicro as Number = 11;
     private var _hUnitBold as Number = 18;
     private var _wUnitCol as Number = 16;
@@ -87,11 +90,12 @@ class VeloGlanceView extends WatchUi.DataField {
     private var _wWPrimeMicro as Number = 14;
     private var _wSlashMicro as Number = 6;
     private var _wSlashEdge as Number = 8;
+    private var _wSlashBottom as Number = 7;
 
     function initialize() {
         DataField.initialize();
-        _powerEngine = new PowerEngine(245, 3);
-        _wPrimeEngine = new WPrimeEngine(245, 20000);
+        _powerEngine = new PowerEngine(250, 3);
+        _wPrimeEngine = new WPrimeEngine(250, 20000);
         _gradeEngine = new GradeEngine();
         _lapEngine = new LapEngine();
         initFonts();
@@ -135,8 +139,9 @@ class VeloGlanceView extends WatchUi.DataField {
         _fSubVal   = loadVec(numFaces, 18, Graphics.FONT_MEDIUM);
         _fSpdSub   = loadVec(numFaces, 18, Graphics.FONT_MEDIUM);
         _fEdge     = loadVec(txtFaces, 18, Graphics.FONT_MEDIUM);
+        _fBottom   = loadVec(txtFaces, 16, Graphics.FONT_SMALL);
         _fLbl      = loadVec(txtFaces, 12, Graphics.FONT_SMALL);
-        _fHrZone   = loadVec(numFaces, 13, Graphics.FONT_XTINY);
+        _fHrZone   = loadVec(numFaces, 14, Graphics.FONT_XTINY);
         _fMicro    = loadVec(txtFaces, 11, Graphics.FONT_XTINY);
         _fUnitBold = loadVec(numFaces, 18, Graphics.FONT_MEDIUM);
     }
@@ -188,7 +193,7 @@ class VeloGlanceView extends WatchUi.DataField {
         var cp = Properties.getValue("criticalPower") as Number?;
         var wPrime = Properties.getValue("wPrimeJoules") as Number?;
         var win = Properties.getValue("powerWindow") as Number?;
-        if (ftp == null || ftp <= 0) { ftp = 245; }
+        if (ftp == null || ftp <= 0) { ftp = 250; }
         _powerEngine.setConfig(ftp, (win != null) ? win : 3);
 
         // Dedicated toggle prevents stale 0 values in legacy .SET files from silently disabling W';
@@ -218,6 +223,7 @@ class VeloGlanceView extends WatchUi.DataField {
         _hSubVal   = dc.getFontHeight(_fSubVal);
         _hSpdSub   = dc.getFontHeight(_fSpdSub);
         _hEdge     = dc.getFontHeight(_fEdge);
+        _hBottom   = dc.getFontHeight(_fBottom);
         _hLbl      = dc.getFontHeight(_fLbl);
         _hHrZone   = dc.getFontHeight(_fHrZone);
         _hMicro    = dc.getFontHeight(_fMicro);
@@ -232,6 +238,7 @@ class VeloGlanceView extends WatchUi.DataField {
         _wWPrimeMicro = dc.getTextWidthInPixels("W'", _fMicro);
         _wSlashMicro  = dc.getTextWidthInPixels("/", _fMicro);
         _wSlashEdge   = dc.getTextWidthInPixels("/", _fEdge);
+        _wSlashBottom = dc.getTextWidthInPixels("/", _fBottom);
 
         // Measurement-driven vertical coordinates (zero overlap on both WW vector & APAC bitmap fonts)
         var topBarH = _hEdge + 7;
@@ -244,7 +251,7 @@ class VeloGlanceView extends WatchUi.DataField {
         _p2BaseY = _spdSubY + _hSpdSub + LayoutMetrics.P2_ACTIVE_H + 5;
         if (_p2BaseY < LayoutMetrics.P2_BASE_Y) { _p2BaseY = LayoutMetrics.P2_BASE_Y; }
 
-        _bottomY = _canvasH - LayoutMetrics.MARGIN_Y - _hEdge;
+        _bottomY = _canvasH - LayoutMetrics.MARGIN_Y - _hBottom;
         _hrY = _bottomY - _hHrCad - 8;
 
         // No NP triangle under P2 bar -> clean 4px top margin for Power block
@@ -276,11 +283,88 @@ class VeloGlanceView extends WatchUi.DataField {
         _metricsCached = true;
     }
 
+    private function clearCheckpoint() as Void {
+        _lastCheckpointMs = -1;
+        try {
+            Storage.deleteValue(CHECKPOINT_KEY);
+        } catch (e) {
+            // Ignore storage errors on constrained devices
+        }
+    }
+
+    private function saveCheckpoint(startSec as Number, timerMs as Number) as Void {
+        var np = _powerEngine.exportNpState();
+        var wp = _wPrimeEngine.exportState();
+        var lp = _lapEngine.exportState();
+        var payload = {
+            "s" => startSec,
+            "t" => timerMs,
+            "np4" => np[0],
+            "npc" => np[1],
+            "npv" => np[2],
+            "npt" => np[3],
+            "wb" => wp[0],
+            "wt" => wp[1],
+            "lt" => lp[0],
+            "ld" => lp[1],
+            "la" => lp[2],
+            "lps" => lp[3],
+            "lpt" => lp[4],
+            "l1" => lp[5],
+            "ll" => lp[6]
+        };
+        try {
+            Storage.setValue(CHECKPOINT_KEY, payload as Storage.ValueType);
+            _lastCheckpointMs = timerMs;
+        } catch (e) {
+            // Never disrupt rendering if storage write fails
+        }
+    }
+
+    private function tryRestoreCheckpoint(startSec as Number, timerMs as Number) as Boolean {
+        try {
+            var raw = Storage.getValue(CHECKPOINT_KEY);
+            if (!(raw instanceof Dictionary)) {
+                return false;
+            }
+            var d = raw as Dictionary;
+            var savedStart = d.get("s") as Number?;
+            var savedTimer = d.get("t") as Number?;
+            if (savedStart == null || savedTimer == null || savedStart != startSec || savedTimer > (timerMs + 10000)) {
+                return false;
+            }
+            _powerEngine.restoreNpState(
+                d.get("np4") as Double?,
+                d.get("npc") as Number?,
+                d.get("npv") as Number?,
+                d.get("npt") as Number?
+            );
+            _wPrimeEngine.restoreState(
+                d.get("wb") as Float?,
+                d.get("wt") as Number?
+            );
+            _lapEngine.restoreState(
+                d.get("lt") as Number?,
+                d.get("ld") as Float?,
+                d.get("la") as Number?,
+                d.get("lps") as Double?,
+                d.get("lpt") as Double?,
+                d.get("l1") as Boolean?,
+                d.get("ll") as Number?
+            );
+            _lastCheckpointMs = savedTimer;
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
     private function resetActivityState() as Void {
         _powerEngine.resetAll();
         _wPrimeEngine.reset();
         _lapEngine.resetAll();
         _gradeEngine.reset();
+        clearCheckpoint();
         _rideValidDistM = 0.0d;
         _rideValidTimeMs = 0.0d;
         _lastSpeedTimerMs = -1;
@@ -298,8 +382,6 @@ class VeloGlanceView extends WatchUi.DataField {
         _distanceKm = null;
         _ascentM = null;
         _timerSec = 0;
-        _heartPulse = false;
-        _crankStep = 0;
     }
 
     function onTimerStart() as Void {
@@ -314,6 +396,9 @@ class VeloGlanceView extends WatchUi.DataField {
         var distM = (info != null) ? info.elapsedDistance : null;
         var ascM = (info != null) ? info.totalAscent : null;
         _lapEngine.markLap(tMs, distM, ascM);
+        if (info != null && info.startTime != null && tMs != null && tMs > 0) {
+            saveCheckpoint((info.startTime as Toybox.Time.Moment).value(), tMs);
+        }
     }
 
     function onTimerReset() as Void {
@@ -330,10 +415,15 @@ class VeloGlanceView extends WatchUi.DataField {
         var timerState = info.timerState;
         var isRecording = (timerState == Activity.TIMER_STATE_ON);
         var timerMs = info.timerTime;
+        // Include BOTH Auto Pause (TIMER_STATE_PAUSED) and manual Stop-button pause (TIMER_STATE_STOPPED with timer > 0)
+        var isPaused = (timerState == Activity.TIMER_STATE_PAUSED) ||
+                       (timerState == Activity.TIMER_STATE_STOPPED && timerMs != null && timerMs > 0);
+        var startSec = (info.startTime != null) ? (info.startTime as Toybox.Time.Moment).value() : null;
 
-        // Unified rollback / new-activity reset using pause-independent _maxSeenTimerMs
+        // Unified rollback / new-activity reset using pause-independent _maxSeenTimerMs.
+        // Ignore minor <= 10s Auto Pause timer snap-backs on Edge 540 so NP/W'/Lap are never wiped mid-ride!
         if (timerMs != null) {
-            if (_maxSeenTimerMs > 0 && timerMs < _maxSeenTimerMs) {
+            if (_maxSeenTimerMs > 0 && (timerMs == 0 || (_maxSeenTimerMs - timerMs) > 10000)) {
                 resetActivityState();
             }
             if (timerMs > _maxSeenTimerMs) {
@@ -343,23 +433,35 @@ class VeloGlanceView extends WatchUi.DataField {
 
         _timerSec = (timerMs != null) ? (timerMs / 1000) : 0;
 
-        // First-compute baseline seeding (never overwrite an explicit Lap event that arrived first;
-        // allow 5s grace at ride start so brief screen switches on Lap 1 never offset lap time/dist)
+        // First-compute baseline seeding: try restoring same-activity Storage checkpoint first;
+        // otherwise fall back to mid-activity seedFrom (> 5s) or fresh Lap 1 reset.
         if (!_baselineReady && timerMs != null) {
             _baselineReady = true;
             if (!_lapExplicitlyMarked) {
-                if (timerMs > 5000) {
-                    _lapEngine.seedFrom(timerMs, info.elapsedDistance, info.totalAscent);
-                } else {
-                    _lapEngine.resetAll();
+                var restored = false;
+                if (startSec != null && timerMs > 5000) {
+                    restored = tryRestoreCheckpoint(startSec, timerMs);
+                }
+                if (!restored) {
+                    if (timerMs > 5000) {
+                        _lapEngine.seedFrom(timerMs, info.elapsedDistance, info.totalAscent);
+                    } else {
+                        _lapEngine.resetAll();
+                    }
                 }
             }
         }
 
         _powerEngine.update(info.currentPower, timerMs, isRecording);
-        _wPrimeEngine.update(info.currentPower, timerMs, isRecording);
+        _wPrimeEngine.update(info.currentPower, timerMs, info.elapsedTime, isRecording, isPaused);
         _gradeEngine.update(info.altitude, info.elapsedDistance, info.currentSpeed, timerMs, isRecording);
-        _lapEngine.update(timerMs, info.elapsedDistance, info.currentSpeed, info.currentPower, info.totalAscent, isRecording);
+        _lapEngine.update(timerMs, info.elapsedDistance, info.currentSpeed, info.averageSpeed, info.currentPower, info.averagePower, info.totalAscent, isRecording);
+
+        // Low-frequency (every 30s) activity checkpoint persistence for mid-ride reload recovery
+        if (isRecording && startSec != null && timerMs != null && timerMs >= 15000 &&
+            (_lastCheckpointMs < 0 || (timerMs - _lastCheckpointMs) >= CHECKPOINT_INTERVAL_MS)) {
+            saveCheckpoint(startSec, timerMs);
+        }
 
         // Speed & spike-filtered segment distance/time Ride AVG Speed
         var curSpd = info.currentSpeed;
@@ -437,18 +539,7 @@ class VeloGlanceView extends WatchUi.DataField {
 
         _heartRate = info.currentHeartRate;
         _hrZone = resolveHrZone(_heartRate);
-        if (_heartRate != null && (_heartRate as Number) > 0) {
-            _heartPulse = !_heartPulse;
-        } else {
-            _heartPulse = false;
-        }
-
         _cadence = info.currentCadence;
-        if (_cadence != null && (_cadence as Number) > 0) {
-            _crankStep = (_crankStep + 1) % 6;
-        } else {
-            _crankStep = 0;
-        }
 
         var dist = info.elapsedDistance;
         var asc = info.totalAscent;
@@ -465,7 +556,6 @@ class VeloGlanceView extends WatchUi.DataField {
         var barBg = isNight ? LayoutMetrics.NIGHT_BAR_BG : LayoutMetrics.DAY_BAR_BG;
         var fg = isNight ? LayoutMetrics.NIGHT_FG : LayoutMetrics.DAY_FG;
         var muted = isNight ? LayoutMetrics.NIGHT_MUTED : LayoutMetrics.DAY_MUTED;
-        var heartCol = isNight ? LayoutMetrics.NIGHT_HEART : LayoutMetrics.DAY_HEART;
         var track = isNight ? LayoutMetrics.NIGHT_TRACK : LayoutMetrics.DAY_TRACK;
         var d3Fast = isNight ? LayoutMetrics.NIGHT_D3_FAST : LayoutMetrics.DAY_D3_FAST;
         var d3Slow = isNight ? LayoutMetrics.NIGHT_D3_SLOW : LayoutMetrics.DAY_D3_SLOW;
@@ -484,7 +574,7 @@ class VeloGlanceView extends WatchUi.DataField {
         drawSpeedAndGrade(dc, fg, muted, track, isNight);
         drawP2PowerZoneBar(dc, track);
         drawPowerBlock(dc, fg, muted);
-        drawHrAndCadence(dc, fg, muted, heartCol);
+        drawHrAndCadence(dc, fg, muted);
         drawBottomDistanceBar(dc, fg, muted);
     }
 
@@ -556,7 +646,8 @@ class VeloGlanceView extends WatchUi.DataField {
             if (hr == 0) { hr = 12; }
         }
         var clockStr = hr.format("%02d") + ":" + clock.min.format("%02d");
-        var lapStr = formatDuration(_lapEngine.lapTimeSec, false);
+        var displayLapSec = (_lapEngine.lapTimeSec > _timerSec) ? _timerSec : _lapEngine.lapTimeSec;
+        var lapStr = formatDuration(displayLapSec, false);
         var rideStr = formatDuration(_timerSec, true);
 
         var topPad = 4;
@@ -670,13 +761,13 @@ class VeloGlanceView extends WatchUi.DataField {
             gNumStr = (mag >= 9.95) ? (sign + Math.round(mag).toNumber().format("%d")) : (sign + mag.format("%.1f"));
         }
 
-        // Upper typography: 23px bold number + 12px muted "%" baseline-aligned
+        // Upper typography: 23px bold number + 12px muted "%" tightly paired & vertically balanced
         var numW = dc.getTextWidthInPixels(gNumStr, _fGrade);
         var pctW = dc.getTextWidthInPixels("%", _fLbl);
-        var pctGap = 2;
+        var pctGap = 1;
         var gTotalW = numW + pctGap + pctW;
         var gStartX = gx - (gTotalW / 2);
-        var gNumY = _speedY + 5;
+        var gNumY = _speedY + 9;
         var gPctY = gNumY + _hGrade - _hLbl - 4;
 
         dc.setColor(hasGrade ? fg : muted, Graphics.COLOR_TRANSPARENT);
@@ -684,30 +775,30 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
         dc.drawText(gStartX + numW + pctGap, gPctY, _fLbl, "%", Graphics.TEXT_JUSTIFY_LEFT);
 
-        // Lower graphic: ClimbPro-style solid slope wedge filling strictly up to 2px below grade digits
+        // Lower graphic: ClimbPro solid slope wedge (±1.0% flat threshold eliminates 1px staircase jag; 12% full scale)
         var wedgeL = 13;
         var wedgeR = 75;
         var wedgeBaseY = _spdSubY + _hSpdSub - 4;
         var baseThick = 3;
-        var maxWedgeH = wedgeBaseY - (gNumY + _hGrade - 4) - 2;
+        var maxWedgeH = wedgeBaseY - (gNumY + _hGrade - 4) - 3;
         if (maxWedgeH < baseThick + 1) { maxWedgeH = baseThick + 1; }
 
         if (hasGrade) {
             var gv2 = _gradeEngine.gradePercent as Float;
             var wedgeCol = getGradeWedgeColor(gv2, isNight);
             var clampedMag = gv2.abs();
-            if (clampedMag > 15.0) { clampedMag = 15.0; }
-            var riseH = baseThick + Math.round((clampedMag / 15.0) * (maxWedgeH - baseThick).toFloat()).toNumber();
+            if (clampedMag > 12.0) { clampedMag = 12.0; }
+            var riseH = baseThick + Math.round((clampedMag / 12.0) * (maxWedgeH - baseThick).toFloat()).toNumber();
 
             dc.setColor(wedgeCol, Graphics.COLOR_TRANSPARENT);
-            if (gv2 >= 0.5) {
+            if (gv2 >= 1.0) {
                 dc.fillPolygon([
                     [wedgeL, wedgeBaseY],
                     [wedgeR, wedgeBaseY],
                     [wedgeR, wedgeBaseY - riseH],
                     [wedgeL, wedgeBaseY - baseThick]
                 ]);
-            } else if (gv2 <= -0.5) {
+            } else if (gv2 <= -1.0) {
                 dc.fillPolygon([
                     [wedgeL, wedgeBaseY],
                     [wedgeR, wedgeBaseY],
@@ -727,13 +818,14 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.fillRectangle(84, _speedY + 5, 1, (_spdSubY + _hSpdSub) - _speedY - 9);
 
         // 2. Right Speed Module: strictly within x=90..237 (center spdCx = 165)
+        // +3px optical nudge compensates for muted "km /h" weight so digits sit dead-center over LP/AVG
         var spdCx = 165;
         var spdStr = (_speedKmh != null) ? (_speedKmh as Float).format("%.1f") : "--.-";
         var spdY = _speedY;
         var spdW = dc.getTextWidthInPixels(spdStr, _fSpeed);
         var spdGap = 5;
         var spdTotalW = spdW + spdGap + _wUnitCol;
-        var spdStartX = spdCx - (spdTotalW / 2);
+        var spdStartX = spdCx - (spdTotalW / 2) + 3;
 
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
         dc.drawText(spdStartX, spdY, _fSpeed, spdStr, Graphics.TEXT_JUSTIFY_LEFT);
@@ -802,11 +894,11 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.setColor(powerCol, Graphics.COLOR_TRANSPARENT);
         dc.drawText(LayoutMetrics.CENTER_X, pTopY, _fPower, pStr, Graphics.TEXT_JUSTIFY_CENTER);
 
-        // FIXED right baseline-aligned "W" + dynamic window label ("3s" or "1s") at x = 196
+        // FIXED right baseline-aligned "W" + tightly stacked window label ("3s" or "1s") at x = 196
         var unitX = 196;
         var wY = pTopY + _hPower - _hUnitBold - 8;
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(unitX, wY - _hLbl + 1, _fLbl, _powerEngine.windowLabel, Graphics.TEXT_JUSTIFY_LEFT);
+        dc.drawText(unitX, wY - _hLbl + 4, _fLbl, _powerEngine.windowLabel, Graphics.TEXT_JUSTIFY_LEFT);
         dc.drawText(unitX, wY, _fUnitBold, "W", Graphics.TEXT_JUSTIFY_LEFT);
 
         // Secondary row: Centered inline NP / LP / W' (omits W' slot cleanly when explicitly disabled)
@@ -875,64 +967,55 @@ class VeloGlanceView extends WatchUi.DataField {
         }
     }
 
-    // Enlarged 24x22px pulsing Heart icon with crisp white HR Zone digit (1-5) centered inside
-    private function drawHeartIcon(dc as Graphics.Dc, cx as Number, cy as Number, col as Number, expanded as Boolean, zone as Number) as Void {
+    // Smooth, steady 5-zone colored Heart icon (22x21px) with crisp white HR Zone digit (1-5) inside
+    private function drawHeartIcon(dc as Graphics.Dc, cx as Number, cy as Number, col as Number, zone as Number) as Void {
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        if (expanded) {
-            dc.fillCircle(cx - 6, cy - 3, 7);
-            dc.fillCircle(cx + 6, cy - 3, 7);
-            dc.fillRectangle(cx - 6, cy - 5, 12, 6);
-            dc.fillPolygon([[cx - 13, cy - 1], [cx + 13, cy - 1], [cx, cy + 13]]);
-        } else {
-            dc.fillCircle(cx - 6, cy - 3, 6);
-            dc.fillCircle(cx + 6, cy - 3, 6);
-            dc.fillRectangle(cx - 5, cy - 4, 10, 5);
-            dc.fillPolygon([[cx - 12, cy - 1], [cx + 12, cy - 1], [cx, cy + 12]]);
-        }
+        dc.fillCircle(cx - 5, cy - 3, 6);
+        dc.fillCircle(cx + 5, cy - 3, 6);
+        dc.fillRectangle(cx - 5, cy - 3, 10, 4);
+        dc.fillPolygon([[cx - 10, cy], [cx + 10, cy], [cx, cy + 11]]);
         if (zone >= 1 && zone <= 5) {
             dc.setColor(LayoutMetrics.HEART_TEXT, Graphics.COLOR_TRANSPARENT);
             dc.drawText(cx, cy - (_hHrZone / 2) - 1, _fHrZone, zone.format("%d"), Graphics.TEXT_JUSTIFY_CENTER);
         }
     }
 
-    // Enlarged 24x22px rotating bicycle Crank + horizontal pedal bar icon
-    private function drawCrankIcon(dc as Graphics.Dc, cx as Number, cy as Number, col as Number, step as Number) as Void {
-        var endX = cx + CRANK_DX[step];
-        var endY = cy + CRANK_DY[step];
+    // Static single-arm bicycle Crank + horizontal pedal bar icon (steady classic 1:30 pose)
+    private function drawCrankIcon(dc as Graphics.Dc, cx as Number, cy as Number, col as Number) as Void {
+        var endX = cx + 6;
+        var endY = cy - 10;
 
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
         dc.setPenWidth(2);
         dc.drawCircle(cx, cy, 7);
         dc.fillCircle(cx, cy, 2);
-        // Rotating crank arm + wide always-horizontal pedal bar at the tip
         dc.drawLine(cx, cy, endX, endY);
         dc.setPenWidth(3);
         dc.drawLine(endX - 5, endY, endX + 5, endY);
         dc.setPenWidth(1);
     }
 
-    private function drawHrAndCadence(dc as Graphics.Dc, fg as Number, muted as Number, heartCol as Number) as Void {
-        // HC2: Enlarged icons (pulsing red Heart with HR Zone inside + rotating Crank) + 32px HR/Cadence
-        var hrActive = (_heartRate != null && (_heartRate as Number) > 0);
+    private function drawHrAndCadence(dc as Graphics.Dc, fg as Number, muted as Number) as Void {
+        // HC2: Steady 5-zone colored Heart (with zone digit inside) + static single-arm Crank + 32px HR/Cadence
         var hrStr = (_heartRate != null) ? (_heartRate as Number).format("%d") : "--";
         var cadStr = (_cadence != null) ? (_cadence as Number).format("%d") : "--";
         var numY = _hrY;
         var iconCy = numY + (_hHrCad / 2) - 1;
 
-        // Left half balanced anchor: Enlarged Heart at x = 27 (spans 15..39), HR LEFT-aligned at x = 45
-        var heartCx = 27;
-        drawHeartIcon(dc, heartCx, iconCy, hrActive ? heartCol : muted, hrActive && _heartPulse, _hrZone);
-        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(45, numY, _fHrCad, hrStr, Graphics.TEXT_JUSTIFY_LEFT);
+        var heartCol = (_hrZone >= 1 && _hrZone <= 5) ? LayoutMetrics.HR_ZONE_COLORS[_hrZone - 1] : muted;
 
-        // Right half balanced anchor: Enlarged Rotating Crank at x = 143 (spans 130..156), Cadence LEFT-aligned at x = 164
-        var crankCx = 143;
-        drawCrankIcon(dc, crankCx, iconCy, muted, _crankStep);
+        // Left half golden anchor (3-digit HR optical center ~60): Heart at x = 30, HR LEFT-aligned at x = 48
+        drawHeartIcon(dc, 30, iconCy, heartCol, _hrZone);
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(164, numY, _fHrCad, cadStr, Graphics.TEXT_JUSTIFY_LEFT);
+        dc.drawText(48, numY, _fHrCad, hrStr, Graphics.TEXT_JUSTIFY_LEFT);
+
+        // Right half golden anchor (2-digit Cad center ~181, 3-digit <= 231): Crank at x = 156, Cad LEFT-aligned at x = 177
+        drawCrankIcon(dc, 156, iconCy, muted);
+        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(177, numY, _fHrCad, cadStr, Graphics.TEXT_JUSTIFY_LEFT);
     }
 
-    // Bottom bar (v2.0): Left: Lap Dist / Ride Dist (10.9km / 98.9km) | Right: ▲ Lap Ascent / Total Ascent (▲50m / 549m)
+    // Bottom bar (v2.1): Airy 16px Left: Lap / Ride Dist (10.9km / 98.9km) | Right: ▲ Lap / Total Ascent (▲50m / 549m)
     // 3-tier anti-collision guard guarantees >= 6px gap even on APAC bitmap fonts at 100km+ & 1000m+
     private function drawBottomDistanceBar(dc as Graphics.Dc, fg as Number, muted as Number) as Void {
         var lapDistVal = _lapEngine.lapDistanceKm;
@@ -946,11 +1029,11 @@ class VeloGlanceView extends WatchUi.DataField {
         var rideDistStr = rideDistRaw + "km";
         var lapAscStr = lapAscRaw + "m";
 
-        var bFont = _fEdge;
-        var triW = 8;
+        var bFont = _fBottom;
+        var triW = 7;
         var triGap = 2;
-        var slashPad = 2;
-        var slashW = _wSlashEdge;
+        var slashPad = 3;
+        var slashW = _wSlashBottom;
 
         var lapDistW = dc.getTextWidthInPixels(lapDistStr, bFont);
         var rideDistW = dc.getTextWidthInPixels(rideDistStr, bFont);
@@ -960,7 +1043,7 @@ class VeloGlanceView extends WatchUi.DataField {
         var leftW = lapDistW + (slashPad * 2) + slashW + rideDistW;
         var rightW = triW + triGap + lapAscW + (slashPad * 2) + slashW + totalAscW;
 
-        // Tier 1 condense: omit lap ascent "m" & tighten slash padding
+        // Tier 1 condense: tighten slash padding & omit lap ascent "m"
         if (leftW + rightW + 6 > LayoutMetrics.BAR_W) {
             lapAscStr = lapAscRaw;
             lapAscW = dc.getTextWidthInPixels(lapAscStr, bFont);
@@ -998,7 +1081,7 @@ class VeloGlanceView extends WatchUi.DataField {
         }
 
         var bFontH = dc.getFontHeight(bFont);
-        var y = _bottomY + ((_hEdge - bFontH) / 2);
+        var y = _bottomY + ((_hBottom - bFontH) / 2);
 
         // Left: 10.9km / 98.9km
         var lx = LayoutMetrics.MARGIN_X;
@@ -1011,11 +1094,11 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
         dc.drawText(lx, y, bFont, rideDistStr, Graphics.TEXT_JUSTIFY_LEFT);
 
-        // Right: ▲ 50m / 549m (right-aligned at BAR_RIGHT)
+        // Right: ▲ 50m / 549m (right-aligned at BAR_RIGHT, ▲ vertically aligned with digits)
         var rx = LayoutMetrics.BAR_RIGHT - rightW;
         var triMidX = rx + (triW / 2);
-        var triBotY = y + bFontH - 6;
-        var triTopY = triBotY - 7;
+        var triBotY = y + bFontH - 7;
+        var triTopY = triBotY - 6;
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
         dc.fillPolygon([[triMidX, triTopY], [rx, triBotY], [rx + triW, triBotY]]);
         rx += triW + triGap;

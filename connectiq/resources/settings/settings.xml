@@ -1,6 +1,6 @@
 <resources>
     <properties>
-        <property id="fallbackFtp" type="number">245</property>
+        <property id="fallbackFtp" type="number">250</property>
         <property id="enableWPrime" type="boolean">true</property>
         <property id="criticalPower" type="number">0</property>
         <property id="wPrimeJoules" type="number">20000</property>
