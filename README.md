@@ -1,4 +1,5 @@
 # VeloGlance 540 `v2.3.0`
+<img width="494" height="686" alt="image" src="https://github.com/user-attachments/assets/eb445c90-a980-4613-80e3-a84751eec964" />
 
 专为 **Garmin Edge 540**（`246 × 322 px` MIP 反射屏）打造的高对比度 Connect IQ 全屏数据字段（Complex DataField）。围绕 **35 km/h 强光一瞥即读、零多余框线、全屏斜杠韵律与光学字距排印** 设计，涵盖功率浮雕座舱、W′ 无氧余额、ClimbPro 风格坡度楔形、心率 5 色区号心形、Z5 红区生理告警与海拔高度。
 
