@@ -1,0 +1,7 @@
+<fonts>
+    <font id="FontPower60" filename="barlow_60.fnt" antialias="true"/>
+    <font id="FontPower48" filename="barlow_48.fnt" antialias="true"/>
+    <font id="FontSpeed42" filename="barlow_42.fnt" antialias="true"/>
+    <font id="FontBio30" filename="barlow_30.fnt" antialias="true"/>
+    <font id="FontGrade22" filename="barlow_22.fnt" antialias="true"/>
+</fonts>

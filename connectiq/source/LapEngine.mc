@@ -29,6 +29,10 @@ class LapEngine {
     public var lapAvgSpeedKmh as Float? = null;
     public var lapAvgPower as Number? = null;
 
+    public function isLap1() as Boolean {
+        return _isLap1Unseeded;
+    }
+
     function resetAll() as Void {
         _lapStartTimerMs = 0;
         _lapStartDistM = 0.0;

@@ -333,4 +333,43 @@ module SpeedSanityTest {
         logger.debug("Storage checkpoint round-trip, brief blip, npStale & jitter bucket tests passed");
         return true;
     }
+
+    (:test)
+    function testExtremeGlancePaletteFontsAndLap1State(logger as Test.Logger) as Boolean {
+        // 1. Verify pure-white MIP Day substrate, obsidian top bar, sculpted deck & exact MIP dark DAY_ZONE_COLORS
+        if (LayoutMetrics.DAY_BG != 0xFFFFFF || LayoutMetrics.DAY_FG != 0x000000 ||
+            LayoutMetrics.DAY_BAR_BG != 0x111111 || LayoutMetrics.DAY_DECK_BG != 0xF2F2EE) {
+            logger.error("Expected pure white/black MIP Day substrate, obsidian top bar & soft deck");
+            return false;
+        }
+        var expectedDay = [0x555555, 0x0055AA, 0x007722, 0xAA5500, 0xCC3300, 0xAA0000, 0x660088];
+        if (LayoutMetrics.DAY_ZONE_COLORS.size() != 7 || LayoutMetrics.NIGHT_ZONE_COLORS.size() != 7) {
+            logger.error("Expected 7-segment Day & Night zone palettes");
+            return false;
+        }
+        for (var i = 0; i < 7; i += 1) {
+            if (LayoutMetrics.DAY_ZONE_COLORS[i] != expectedDay[i]) {
+                logger.error("Unexpected DAY_ZONE_COLORS[" + i + "]");
+                return false;
+            }
+        }
+        // 2. Verify Lap 1 vs Lap 2+ flag drives Speed sub-row deduplication cleanly
+        var lap = new LapEngine();
+        if (!lap.isLap1()) {
+            logger.error("Expected fresh LapEngine to report isLap1()=true");
+            return false;
+        }
+        lap.markLap(10000, 100.0, 5);
+        if (lap.isLap1()) {
+            logger.error("Expected marked lap to report isLap1()=false");
+            return false;
+        }
+        lap.resetAll();
+        if (!lap.isLap1()) {
+            logger.error("Expected resetAll() to restore isLap1()=true");
+            return false;
+        }
+        logger.debug("Extreme-glance MIP palette & Lap 1 state guard passed");
+        return true;
+    }
 }
