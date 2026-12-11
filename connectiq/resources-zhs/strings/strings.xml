@@ -7,4 +7,9 @@
     <string id="PowerModeTitle">主功率平滑窗口</string>
     <string id="PowerMode3s">3 秒平均</string>
     <string id="PowerMode1s">即时功率（1 秒）</string>
+    <string id="PowerMode10s">10 秒平均</string>
+    <string id="PowerMode30s">30 秒平均</string>
+    <string id="PowerSubSlotTitle">功率区次要指标</string>
+    <string id="PowerSubSlotLp">圈均功率（LP）</string>
+    <string id="PowerSubSlot30s">30 秒功率（30s）</string>
 </strings>

@@ -1,0 +1,523 @@
+// [INPUT]: 依赖 Toybox.Activity/Application.Properties/Application.Storage/Lang/Math/Time/UserProfile 与四大算法引擎
+// [OUTPUT]: 导出 TelemetrySession 类，封装骑行遥测编排、心率区间、速度回退、传感器校验与 vg_ckpt_v1 持久化
+// [POS]: 遥测领域唯一编排层，解耦 VeloGlanceView 与算法/存储细节，零 Graphics/WatchUi 依赖
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+
+import Toybox.Activity;
+import Toybox.Application.Properties;
+import Toybox.Application.Storage;
+import Toybox.Lang;
+import Toybox.Math;
+import Toybox.System;
+import Toybox.Time;
+import Toybox.UserProfile;
+
+// TelemetrySession: Pure telemetry orchestrator owning the 4 engines, HR zones, settings binding,
+// spike-filtered ride average speed fallback, and runtime-guarded Application.Storage checkpointing.
+class TelemetrySession {
+    private const CHECKPOINT_KEY = "vg_ckpt_v1";
+    private const CHECKPOINT_INTERVAL_MS = 30000;
+    private const MAX_VALID_SPEED_MPS = 42.0;
+    private const MAX_VALID_HR = 240;
+    private const MAX_VALID_CADENCE = 240;
+    private const MAX_VALID_DIST_M = 10000000.0;
+
+    public var powerEngine as PowerEngine;
+    public var wPrimeEngine as WPrimeEngine;
+    public var lapEngine as LapEngine;
+    public var gradeEngine as GradeEngine;
+
+    // Typed telemetry readouts consumed by VeloGlanceView / TelemetryBands
+    public var speedKmh as Float? = null;
+    public var avgSpeedKmh as Float? = null;
+    public var lapAvgSpeedKmh as Float? = null;
+    public var powerVal as Number? = null;
+    public var power30s as Number? = null;
+    public var powerZone as Number = 0;
+    public var zoneSec as Array<Number> = [0, 0, 0, 0, 0, 0];
+    public var powerWinLabel as String = "3s";
+    public var powerSubSlot as Number = 0; // 0 = LP (Lap Power), 1 = 30s (30s Rolling Power)
+    public var npVal as Number? = null;
+    public var npStale as Boolean = false;
+    public var lapAvgPower as Number? = null;
+    public var wPrimeEnabled as Boolean = false;
+    public var wPrimePct as Number? = null;
+    public var wPrimeLowAlert as Boolean = false;
+    public static const HR_HIST_SIZE = 36;
+
+    public var hrVal as Number? = null;
+    public var hrZone as Number = 0; // 0 = unavailable, 1..5 = Z1..Z5
+    public var hrHist as Array<Number> = new Array<Number>[36];
+    public var hrHistIdx as Number = 0;
+    public var hrHistCnt as Number = 0;
+    private var _lastHrHistSec as Number = -1;
+    public var cadenceVal as Number? = null;
+    public var gradeVal as Float? = null;
+    public var distanceKm as Float? = null;
+    public var ascentM as Number? = null;
+    public var altitudeM as Number? = null;
+    public var timerSec as Number = 0;
+    public var lapTimeSec as Number = 0;
+    public var isLap1 as Boolean = true;
+
+    private var _hrZones as Array<Number> = [95, 115, 134, 152, 171, 190];
+
+    // Ride-level spike-filtered speed fallback & session lifecycle state
+    private var _rideValidDistM as Double = 0.0d;
+    private var _rideValidTimeMs as Double = 0.0d;
+    private var _lastSpeedTimerMs as Number = -1;
+    private var _maxSeenTimerMs as Number = -1;
+    private var _lastRideDistM as Float? = null;
+    private var _baselineReady as Boolean = false;
+    private var _lapExplicitlyMarked as Boolean = false;
+    private var _lastCheckpointMs as Number = -1;
+    private var _lastStartSec as Number? = null;
+    private var _lastTimerMs as Number = -1;
+    private var _lastElapsedMs as Number? = null;
+
+    function initialize() {
+        powerEngine = new PowerEngine(250, 3);
+        wPrimeEngine = new WPrimeEngine(250, 20000);
+        lapEngine = new LapEngine();
+        gradeEngine = new GradeEngine();
+        loadHrZones();
+        reloadSettings();
+    }
+
+    static function isValidSpeedMps(spd as Float?) as Boolean {
+        if (spd == null) { return false; }
+        var v = spd as Float;
+        return (v == v) && (v >= 0.0) && (v <= 42.0);
+    }
+
+    static function isValidHrZones(z as Array<Number>?) as Boolean {
+        if (z == null || z.size() < 6 || z[0] <= 0 || z[5] > 230) { return false; }
+        // Strictly monotonic check catches Garmin's uninitialized 0xFF (255) sport MaxHR bug
+        for (var i = 0; i < 5; i += 1) {
+            if (z[i] >= z[i + 1]) { return false; }
+        }
+        return true;
+    }
+
+    static function resolveHrZoneFrom(hr as Number?, zones as Array<Number>) as Number {
+        if (hr == null || (hr as Number) <= 0 || zones.size() < 6) { return 0; }
+        var h = hr as Number;
+        if (h < zones[1]) { return 1; }
+        if (h < zones[2]) { return 2; }
+        if (h < zones[3]) { return 3; }
+        if (h < zones[4]) { return 4; }
+        return 5;
+    }
+
+    function loadHrZones() as Void {
+        if (UserProfile has :getHeartRateZones) {
+            var sport = (UserProfile has :getCurrentSport)
+                ? UserProfile.getCurrentSport()
+                : UserProfile.HR_ZONE_SPORT_BIKING;
+            var z = UserProfile.getHeartRateZones(sport);
+            if (!isValidHrZones(z)) {
+                z = UserProfile.getHeartRateZones(UserProfile.HR_ZONE_SPORT_GENERIC);
+            }
+            if (isValidHrZones(z)) { _hrZones = z as Array<Number>; }
+        }
+    }
+
+    // Any active HR (> 0) maps cleanly to Z1..Z5; boundary integers roll up to the higher zone.
+    function resolveHrZone(hr as Number?) as Number {
+        return resolveHrZoneFrom(hr, _hrZones);
+    }
+
+    static function coerceNumberProp(raw as Object?, fallback as Number) as Number {
+        if (raw instanceof Number) { return raw; }
+        if (raw instanceof Long) { return raw.toNumber(); }
+        if (raw instanceof Float) { return (raw == raw) ? Math.round(raw).toNumber() : fallback; }
+        if (raw instanceof Double) { return (raw == raw) ? Math.round(raw).toNumber() : fallback; }
+        if (raw instanceof String) {
+            var parsed = raw.toNumber();
+            if (parsed != null) { return parsed; }
+        }
+        return fallback;
+    }
+
+    static function sanitizeAscentM(rawAsc as Numeric?) as Number? {
+        if (rawAsc == null) { return null; }
+        var a = rawAsc.toFloat();
+        if (a != a || a < 0.0 || a > 100000.0) { return null; }
+        return Math.round(a).toNumber();
+    }
+
+    static function sanitizeAltitudeM(rawAlt as Float?) as Number? {
+        if (rawAlt == null) { return null; }
+        var a = rawAlt as Float;
+        if (a != a || a < -500.0 || a > 10000.0) { return null; }
+        return Math.round(a).toNumber();
+    }
+
+    function reloadSettings() as Void {
+        var ftp = readNumberProp("fallbackFtp", 250);
+        if (ftp <= 0) { ftp = 250; }
+        else if (ftp < 50) { ftp = 50; }
+        else if (ftp > 600) { ftp = 600; }
+        var enableWp = readBoolProp("enableWPrime", true);
+        var cp = readNumberProp("criticalPower", 0);
+        if (cp < 0) { cp = 0; }
+        else if (cp > 600) { cp = 600; }
+        var wPrime = readNumberProp("wPrimeJoules", 20000);
+        if (wPrime <= 0 || wPrime < 1000) { wPrime = 20000; }
+        else if (wPrime > 50000) { wPrime = 50000; }
+        var win = readNumberProp("powerWindow", 3);
+        var subSlot = readNumberProp("powerSubSlot", 0);
+
+        powerSubSlot = (subSlot == 1) ? 1 : 0;
+        powerEngine.setConfig(ftp, win);
+
+        if (!enableWp) {
+            wPrimeEngine.setConfig(null, null);
+        } else {
+            wPrimeEngine.setConfig((cp > 0) ? cp : ftp, wPrime);
+        }
+
+        loadHrZones();
+        syncEngineOutputs();
+    }
+
+    function clearCheckpoint() as Void {
+        _lastCheckpointMs = -1;
+        try {
+            Storage.deleteValue(CHECKPOINT_KEY);
+        } catch (e) {
+            // Ignore storage errors on constrained devices
+        }
+    }
+
+    function saveCheckpoint(startSec as Number, timerMs as Number, elapsedMs as Number?) as Void {
+        var np = powerEngine.exportNpState();
+        var wp = wPrimeEngine.exportState();
+        var lp = lapEngine.exportState();
+        var wpElapsed = asNum(wp[2]);
+        var savedElapsed = (elapsedMs != null && (elapsedMs as Number) >= 0)
+            ? elapsedMs
+            : ((wpElapsed != null && (wpElapsed as Number) >= 0) ? wpElapsed : null);
+        var payload = {
+            "s" => startSec, "t" => timerMs, "el" => savedElapsed,
+            "np4" => np[0], "npc" => np[1], "npv" => np[2], "npt" => np[3],
+            "zt" => powerEngine.exportZoneSec(),
+            "wb" => wp[0], "wt" => wp[1],
+            "lt" => lp[0], "ld" => lp[1], "la" => lp[2],
+            "lps" => lp[3], "lpt" => lp[4], "l1" => lp[5], "ll" => lp[6],
+            "lvd" => lp[7], "lvt" => lp[8], "lpa" => lp[9]
+        };
+        try {
+            Storage.setValue(CHECKPOINT_KEY, payload as Storage.ValueType);
+            _lastCheckpointMs = timerMs;
+        } catch (e) {
+            // Never disrupt rendering if storage write fails
+        }
+    }
+
+    function tryRestoreCheckpoint(startSec as Number, timerMs as Number, elapsedMs as Number?) as Boolean {
+        try {
+            var raw = Storage.getValue(CHECKPOINT_KEY);
+            if (!(raw instanceof Dictionary)) { return false; }
+            var d = raw as Dictionary<String, Object?>;
+            var savedStart = asNum(d.get("s"));
+            var savedTimer = asNum(d.get("t"));
+            if (savedStart == null || savedTimer == null ||
+                (savedStart as Number) != startSec || (savedTimer as Number) > (timerMs + 10000)) {
+                return false;
+            }
+
+            var npOk = powerEngine.restoreNpState(asDbl(d.get("np4")), asNum(d.get("npc")), asNum(d.get("npv")), asNum(d.get("npt")));
+            var ztOk = powerEngine.restoreZoneSec(d.get("zt"));
+            var wpOk = wPrimeEngine.restoreState(asFlt(d.get("wb")), asNum(d.get("wt")));
+
+            if (wpOk) {
+                var savedElapsed = asNum(d.get("el"));
+                if (savedElapsed != null && (savedElapsed as Number) >= 0 && elapsedMs != null && (elapsedMs as Number) >= 0) {
+                    var dElapsed = (elapsedMs as Number) - (savedElapsed as Number);
+                    var dTimer = timerMs - (savedTimer as Number);
+                    if (dTimer < 0) { dTimer = 0; }
+                    var offlinePauseMs = dElapsed - dTimer;
+                    if (offlinePauseMs > 0) { wPrimeEngine.applyOfflineRecovery(offlinePauseMs); }
+                }
+            }
+
+            var lapOk = false;
+            if (!_lapExplicitlyMarked) {
+                lapOk = lapEngine.restoreState(
+                    asNum(d.get("lt")), asFlt(d.get("ld")), asNum(d.get("la")),
+                    asDbl(d.get("lps")), asDbl(d.get("lpt")), asBool(d.get("l1")), asNum(d.get("ll")),
+                    asDbl(d.get("lvd")), asDbl(d.get("lvt")), asBool(d.get("lpa"))
+                );
+            }
+
+            if (!npOk && !ztOk && !wpOk && !lapOk) {
+                return false;
+            }
+
+            _lastCheckpointMs = savedTimer as Number;
+            syncEngineOutputs();
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // Flush active session checkpoint on app shutdown / profile switch without overwriting uninitialized or new-ride state
+    function flushCheckpoint() as Void {
+        if (!_baselineReady) { return; }
+        var startSec = _lastStartSec;
+        var tMs = _lastTimerMs;
+        var elMs = _lastElapsedMs;
+        var info = Activity.getActivityInfo();
+        if (info != null) {
+            if (info.timerTime != null && (info.timerTime as Number) == 0) {
+                clearCheckpoint();
+                return;
+            }
+            var infoStart = (info.startTime != null) ? (info.startTime as Time.Moment).value() : null;
+            if (infoStart != null && _lastStartSec != null && infoStart != (_lastStartSec as Number)) {
+                return;
+            }
+            if (infoStart != null) { startSec = infoStart; }
+            if (info.timerTime != null && (info.timerTime as Number) > 0) { tMs = info.timerTime as Number; }
+            if (info.elapsedTime != null) { elMs = info.elapsedTime; }
+        }
+        if (startSec != null && tMs > 0) { saveCheckpoint(startSec as Number, tMs, elMs); }
+    }
+
+    function resetActivityState() as Void {
+        powerEngine.resetAll(); wPrimeEngine.reset(); lapEngine.resetAll(); gradeEngine.reset();
+        clearCheckpoint();
+        _rideValidDistM = 0.0d; _rideValidTimeMs = 0.0d;
+        _lastSpeedTimerMs = -1; _maxSeenTimerMs = -1; _lastRideDistM = null;
+        _baselineReady = false; _lapExplicitlyMarked = false;
+        _lastStartSec = null; _lastTimerMs = -1; _lastElapsedMs = null;
+        hrHistIdx = 0; hrHistCnt = 0; _lastHrHistSec = -1;
+        speedKmh = null; avgSpeedKmh = null; hrVal = null; hrZone = 0; cadenceVal = null;
+        distanceKm = null; ascentM = null; altitudeM = null; timerSec = 0;
+        syncEngineOutputs();
+    }
+
+    function onTimerStart() as Void {
+        loadHrZones();
+    }
+
+    function onTimerLap() as Void {
+        var info = Activity.getActivityInfo();
+        var tMs = (info != null) ? info.timerTime : null;
+        var startSec = (info != null && info.startTime != null) ? (info.startTime as Time.Moment).value() : null;
+        var elMs = (info != null) ? info.elapsedTime : null;
+
+        // Mark lap explicitly FIRST so checkpoint restore only recovers ride NP/W' without polluting lapEngine
+        _lapExplicitlyMarked = true;
+        if (!_baselineReady && startSec != null && tMs != null && (tMs as Number) > 0) {
+            tryRestoreCheckpoint(startSec as Number, tMs as Number, elMs);
+            _baselineReady = true;
+        }
+
+        // Atomic lap handoff: clear UI readouts immediately and lock (timerTime, elapsedDistance, totalAscent)
+        // from the next synchronized compute(info) frame to eliminate sub-second phase skew & stale info glitches.
+        lapEngine.markLapPending(tMs);
+        syncEngineOutputs();
+
+        if (_baselineReady && startSec != null && tMs != null && (tMs as Number) > 0) {
+            _lastStartSec = startSec;
+            _lastTimerMs = tMs as Number;
+            _lastElapsedMs = elMs;
+            saveCheckpoint(startSec as Number, tMs as Number, elMs);
+        }
+    }
+
+    function onTimerReset() as Void {
+        resetActivityState();
+    }
+
+    function compute(info as Activity.Info) as Void {
+        var timerState = info.timerState;
+        var isRecording = (timerState == Activity.TIMER_STATE_ON);
+        var timerMs = info.timerTime;
+        var elapsedMs = info.elapsedTime;
+        var isPaused = (timerState == Activity.TIMER_STATE_PAUSED) ||
+                       (timerState == Activity.TIMER_STATE_STOPPED && timerMs != null && (timerMs as Number) > 0);
+        var startSec = (info.startTime != null) ? (info.startTime as Time.Moment).value() : null;
+        var cleanDistM = sanitizeDistM(info.elapsedDistance);
+        var ascNum = sanitizeAscentM(info.totalAscent);
+
+        // Detect new activity via startTime change even if onTimerReset() did not fire
+        if (_lastStartSec != null && startSec != null && (_lastStartSec as Number) != (startSec as Number)) {
+            resetActivityState();
+        }
+
+        // Ignore minor <= 10s Auto Pause timer snap-backs on Edge 540 so NP/W'/Lap are never wiped mid-ride
+        if (timerMs != null) {
+            var t = timerMs as Number;
+            if (_maxSeenTimerMs > 0 && (t == 0 || (_maxSeenTimerMs - t) > 10000)) { resetActivityState(); }
+            if (t > _maxSeenTimerMs) { _maxSeenTimerMs = t; }
+            _lastTimerMs = t;
+        }
+        if (startSec != null) { _lastStartSec = startSec; }
+        if (elapsedMs != null) { _lastElapsedMs = elapsedMs; }
+        timerSec = (timerMs != null) ? ((timerMs as Number) / 1000) : 0;
+
+        if (!_baselineReady && timerMs != null) {
+            var t0 = timerMs as Number;
+            _baselineReady = true;
+            var restored = (startSec != null && t0 > 0) ? tryRestoreCheckpoint(startSec as Number, t0, elapsedMs) : false;
+            if (!_lapExplicitlyMarked && !restored) {
+                if (t0 > 5000) { lapEngine.seedFrom(t0, cleanDistM, ascNum); }
+                else { lapEngine.resetAll(); }
+            }
+        }
+
+        powerEngine.update(info.currentPower, timerMs, isRecording);
+        wPrimeEngine.update(info.currentPower, timerMs, elapsedMs, isRecording, isPaused);
+        gradeEngine.update(info.altitude, cleanDistM, info.currentSpeed, timerMs, isRecording);
+        lapEngine.update(timerMs, cleanDistM, info.currentSpeed, info.averageSpeed, info.currentPower, info.averagePower, ascNum, isRecording);
+
+        if (isRecording && startSec != null && timerMs != null && (timerMs as Number) >= 15000 &&
+            (_lastCheckpointMs < 0 || ((timerMs as Number) - _lastCheckpointMs) >= CHECKPOINT_INTERVAL_MS)) {
+            saveCheckpoint(startSec as Number, timerMs as Number, elapsedMs);
+        }
+
+        updateRideSpeed(info.currentSpeed, info.averageSpeed, cleanDistM, timerMs, isRecording);
+
+        // Sensor sanity guards (NEVER divide currentCadence by 2; 0 RPM is valid coasting; <=240 blocks 0xFF=255 sentinels)
+        var rawHr = info.currentHeartRate;
+        hrVal = (rawHr != null && (rawHr as Number) > 0 && (rawHr as Number) <= MAX_VALID_HR) ? rawHr : null;
+        hrZone = resolveHrZone(hrVal);
+        recordHrSample(hrVal, System.getTimer() / 1000);
+
+        var rawCad = info.currentCadence;
+        cadenceVal = (rawCad != null && (rawCad as Number) >= 0 && (rawCad as Number) <= MAX_VALID_CADENCE) ? rawCad : null;
+
+        distanceKm = (cleanDistM != null) ? ((cleanDistM as Float) / 1000.0) : null;
+        ascentM = ascNum;
+        altitudeM = sanitizeAltitudeM(info.altitude);
+
+        syncEngineOutputs();
+    }
+
+    private function updateRideSpeed(curSpd as Float?, nativeAvg as Float?, cleanDistM as Float?, timerMs as Number?, isRecording as Boolean) as Void {
+        var validCur = isValidSpeedMps(curSpd);
+        speedKmh = validCur ? ((curSpd as Float) * 3.6) : null;
+
+        if (!isRecording) {
+            _lastSpeedTimerMs = -1;
+            _lastRideDistM = null;
+        } else if (timerMs != null && (timerMs as Number) > 0) {
+            var tNow = timerMs as Number;
+            if (_lastSpeedTimerMs < 0) {
+                _lastSpeedTimerMs = tNow;
+                _lastRideDistM = cleanDistM;
+            } else if (tNow > _lastSpeedTimerMs) {
+                var dtMs = tNow - _lastSpeedTimerMs;
+                var prevDist = _lastRideDistM;
+                _lastSpeedTimerMs = tNow;
+                _lastRideDistM = cleanDistM;
+                if (dtMs <= 3000) {
+                    var dtSec = dtMs.toDouble() / 1000.0d;
+                    var usedDist = false;
+                    if (cleanDistM != null && prevDist != null) {
+                        var dDist = ((cleanDistM as Float) - (prevDist as Float)).toDouble();
+                        if (dDist >= 0.0d && (dDist / dtSec) <= MAX_VALID_SPEED_MPS.toDouble()) {
+                            _rideValidDistM += dDist;
+                            _rideValidTimeMs += dtMs.toDouble();
+                            usedDist = true;
+                        }
+                    }
+                    if (!usedDist && validCur) {
+                        _rideValidDistM += (curSpd as Float).toDouble() * dtSec;
+                        _rideValidTimeMs += dtMs.toDouble();
+                    }
+                }
+            }
+        }
+
+        var usedNativeAvg = false;
+        if (timerMs != null && (timerMs as Number) >= 1000 && isValidSpeedMps(nativeAvg)) {
+            avgSpeedKmh = (nativeAvg as Float) * 3.6;
+            usedNativeAvg = true;
+        } else if (timerMs != null && (timerMs as Number) >= 1000 && cleanDistM != null) {
+            var calcMps = ((cleanDistM as Float).toDouble() / ((timerMs as Number).toDouble() / 1000.0d)).toFloat();
+            if (isValidSpeedMps(calcMps)) {
+                avgSpeedKmh = calcMps * 3.6;
+                usedNativeAvg = true;
+            }
+        }
+        if (!usedNativeAvg) {
+            avgSpeedKmh = (_rideValidTimeMs > 0.0d)
+                ? ((_rideValidDistM / (_rideValidTimeMs / 1000.0d)) * 3.6d).toFloat()
+                : null;
+        }
+    }
+
+    // 1 Hz wall-clock ring buffer for floating E3 HR trend sparkline (updates live while riding & pausing)
+    function recordHrSample(hr as Number?, wallSec as Number) as Void {
+        if (hr == null || (hr as Number) <= 0 || (hr as Number) > MAX_VALID_HR) {
+            return;
+        }
+        if (wallSec == _lastHrHistSec) {
+            return;
+        }
+        _lastHrHistSec = wallSec;
+        hrHist[hrHistIdx] = hr as Number;
+        hrHistIdx = (hrHistIdx + 1) % HR_HIST_SIZE;
+        if (hrHistCnt < HR_HIST_SIZE) {
+            hrHistCnt += 1;
+        }
+    }
+
+    private function syncEngineOutputs() as Void {
+        powerVal = powerEngine.displayPower; power30s = powerEngine.power30s;
+        powerZone = powerEngine.currentZone; zoneSec = powerEngine.zoneSec; powerWinLabel = powerEngine.windowLabel;
+        npVal = powerEngine.normalizedPower; npStale = powerEngine.npStale;
+        lapAvgPower = lapEngine.lapAvgPower; lapAvgSpeedKmh = lapEngine.lapAvgSpeedKmh;
+        lapTimeSec = lapEngine.lapTimeSec; isLap1 = lapEngine.isLap1();
+        wPrimeEnabled = wPrimeEngine.isEnabled; wPrimePct = wPrimeEngine.percent; wPrimeLowAlert = wPrimeEngine.isLowReserve;
+        gradeVal = gradeEngine.gradePercent;
+    }
+
+    private function sanitizeDistM(distM as Float?) as Float? {
+        if (distM == null) { return null; }
+        var d = distM as Float;
+        return (d == d && d >= 0.0 && d <= MAX_VALID_DIST_M) ? d : null;
+    }
+
+    private function readNumberProp(key as String, fallback as Number) as Number {
+        try { return coerceNumberProp(Properties.getValue(key), fallback); } catch (e) {}
+        return fallback;
+    }
+
+    private function readBoolProp(key as String, fallback as Boolean) as Boolean {
+        try {
+            var raw = Properties.getValue(key);
+            if (raw instanceof Boolean) { return raw; }
+            if (raw instanceof Number) { return raw != 0; }
+            if (raw instanceof String) { return raw.equals("true") || raw.equals("1"); }
+        } catch (e) {}
+        return fallback;
+    }
+
+    private function asNum(v as Object?) as Number? {
+        if (v instanceof Number) { return v; }
+        return (v instanceof Long) ? v.toNumber() : null;
+    }
+
+    private function asFlt(v as Object?) as Float? {
+        if (v instanceof Float) { return (v == v) ? v : null; }
+        if (v instanceof Double) { var f = v.toFloat(); return (f == f) ? f : null; }
+        return (v instanceof Number) ? v.toFloat() : null;
+    }
+
+    private function asDbl(v as Object?) as Double? {
+        if (v instanceof Double) { return (v == v) ? v : null; }
+        if (v instanceof Float) { var d = v.toDouble(); return (d == d) ? d : null; }
+        if (v instanceof Number) { return v.toDouble(); }
+        return (v instanceof Long) ? v.toDouble() : null;
+    }
+
+    private function asBool(v as Object?) as Boolean? {
+        return (v instanceof Boolean) ? v : null;
+    }
+}

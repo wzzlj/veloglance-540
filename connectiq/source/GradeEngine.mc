@@ -1,9 +1,14 @@
+// [INPUT]: 依赖 Toybox.Lang 的数值类型与 Toybox.Math 的平方根运算
+// [OUTPUT]: 导出 GradeEngine 类，提供 25m 距离抽稀滑动窗口坡度估算与抖动/气压跳变防护
+// [POS]: 实时坡度算法引擎，被 TelemetrySession 持有与驱动，无 UI 或 Storage 依赖
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+
 import Toybox.Lang;
 import Toybox.Math;
 
-// GradeEngine: Distance-thinned 40m window grade estimator.
+// GradeEngine: Distance-thinned 25m window grade estimator.
 // Resilient to brief 1s sensor nulls, tiny GPS distance jitter, and <=10s Auto Pause snap-backs,
-// while still resetting cleanly on real stops, long gaps, or barometer calibration jumps.
+// while resetting cleanly on stops (>5s low speed or Auto Pause), long gaps, or barometer calibration jumps.
 class GradeEngine {
     private const BUF_SIZE = 40;
     private const MIN_SAMPLE_STEP_M = 2.0;
@@ -11,7 +16,7 @@ class GradeEngine {
     private const MIN_SPEED_MPS = 0.8;    // ~2.9 km/h (keeps steep 12-18% slow climbs active while filtering stops)
     private const MAX_STEP_DIST_M = 150.0;
     private const MAX_STEP_ALT_M = 12.0;  // Reject barometer calibration / FIT seek jumps
-    private const MAX_GAP_MS = 5000;      // Reset after >5s gap to avoid barometer drift
+    private const MAX_GAP_MS = 5000;      // Reset after >5s gap or prolonged low-speed stop to avoid barometer drift
     private const MAX_VALID_GRADE = 25.0;
 
     private var _distBuf as Array<Float> = new Array<Float>[BUF_SIZE];
@@ -43,55 +48,67 @@ class GradeEngine {
             reset();
             return;
         }
-        // Single-tick sensor null/NaN glitch: ignore frame without wiping the 40m buffer (long outages hit MAX_GAP_MS)
-        if (altitudeM == null || distanceM == null || speedMps == null ||
-            altitudeM != altitudeM || distanceM != distanceM || speedMps != speedMps) {
+        // Single-tick sensor null/NaN glitch: ignore frame without wiping the 25m buffer (long outages hit MAX_GAP_MS)
+        if (altitudeM == null || distanceM == null || speedMps == null) {
+            return;
+        }
+        var alt = altitudeM as Float;
+        var dist = distanceM as Float;
+        var spd = speedMps as Float;
+        if (alt != alt || dist != dist || spd != spd ||
+            alt < -500.0 || alt > 15000.0 || dist < 0.0 || dist > 10000000.0 || spd < 0.0 || spd > 50.0) {
             return;
         }
 
-        // Detect real time rollback (>10s) or long gap (>5s); ignore minor <=10s snap-backs / duplicate ticks
-        if (timerMs != null) {
-            if (_lastTimerMs >= 0) {
-                var dt = timerMs - _lastTimerMs;
-                if (dt < -10000 || dt > MAX_GAP_MS) {
-                    reset();
-                } else if (dt <= 0) {
-                    return;
-                }
-            }
-            _lastTimerMs = timerMs;
-        }
-
-        // Detect real distance rollback (<-10m), FIT seek (>150m), or barometer calibration jump (>12m);
-        // ignore tiny GPS/wheel-sensor negative jitter (-0.1m..-10m) without wiping 40m history
-        if (_lastDist != null && _lastAlt != null) {
-            var dStep = distanceM - (_lastDist as Float);
-            var aStep = (altitudeM - (_lastAlt as Float)).abs();
-            if (dStep < -10.0 || dStep > MAX_STEP_DIST_M || aStep > MAX_STEP_ALT_M) {
-                reset();
-            } else if (dStep < 0.0) {
-                return;
-            }
-        }
-        _lastDist = distanceM;
-        _lastAlt = altitudeM;
-
-        if (speedMps < MIN_SPEED_MPS) {
-            // Clear stale smoothed grade so resuming after a hill-top stop never drags old grade
+        // Low-speed crawl / hill-top stop without Auto Pause: clear displayed grade and do NOT advance _lastTimerMs,
+        // so stops longer than MAX_GAP_MS (5s) automatically expire the stale buffer and block barometer drift.
+        if (spd < MIN_SPEED_MPS) {
             _smoothedGrade = null;
             gradePercent = null;
             return;
         }
 
+        // Detect real time rollback (>10s) or long gap (>5s); ignore minor <=10s snap-backs / duplicate ticks
+        if (timerMs != null && _lastTimerMs >= 0) {
+            var dt = timerMs - _lastTimerMs;
+            if (dt < -10000 || dt > MAX_GAP_MS) {
+                reset();
+            } else if (dt <= 0) {
+                return;
+            }
+        }
+
+        // Detect real distance rollback (<-10m), FIT seek (>150m), or barometer calibration jump (>12m);
+        // ignore tiny GPS/wheel-sensor negative jitter (-0.1m..-10m) without wiping 25m history
+        if (_lastDist != null && _lastAlt != null) {
+            var dStep = dist - (_lastDist as Float);
+            var aStep = (alt - (_lastAlt as Float)).abs();
+            if (dStep < -10.0 || dStep > MAX_STEP_DIST_M || aStep > MAX_STEP_ALT_M) {
+                reset();
+            } else if (dStep < 0.0) {
+                if (timerMs != null) {
+                    _lastTimerMs = timerMs;
+                }
+                return;
+            }
+        }
+
+        // Anchor timestamps & positions AFTER all reset checks so baro-jump ticks never leave a 1-tick blind spot
+        if (timerMs != null) {
+            _lastTimerMs = timerMs;
+        }
+        _lastDist = dist;
+        _lastAlt = alt;
+
         // Distance-thinned buffer insertion: only append when moved >= 2.0 m so slow climbs keep >= 80m history
-        if (_lastSampledDist == null || (distanceM - (_lastSampledDist as Float)) >= MIN_SAMPLE_STEP_M) {
-            _distBuf[_idx] = distanceM;
-            _altBuf[_idx] = altitudeM;
+        if (_lastSampledDist == null || (dist - (_lastSampledDist as Float)) >= MIN_SAMPLE_STEP_M) {
+            _distBuf[_idx] = dist;
+            _altBuf[_idx] = alt;
             _idx = (_idx + 1) % BUF_SIZE;
             if (_cnt < BUF_SIZE) {
                 _cnt += 1;
             }
-            _lastSampledDist = distanceM;
+            _lastSampledDist = dist;
         }
 
         // Find the NEAREST sample that is at least WINDOW_M behind current distance
@@ -99,7 +116,7 @@ class GradeEngine {
         var bestAlt = 0.0;
         var found = false;
         for (var i = 0; i < _cnt; i += 1) {
-            var dDelta = distanceM - _distBuf[i];
+            var dDelta = dist - _distBuf[i];
             if (dDelta >= WINDOW_M && dDelta < bestDist) {
                 bestDist = dDelta;
                 bestAlt = _altBuf[i];
@@ -108,7 +125,7 @@ class GradeEngine {
         }
 
         if (found) {
-            var rise = altitudeM - bestAlt;
+            var rise = alt - bestAlt;
             var runSq = (bestDist * bestDist) - (rise * rise);
             var run = (runSq > 1.0) ? Math.sqrt(runSq).toFloat() : bestDist;
             var raw = (rise / run) * 100.0;

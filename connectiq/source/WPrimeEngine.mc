@@ -1,3 +1,8 @@
+// [INPUT]: 依赖 Toybox.Lang 的数值类型与 Toybox.Math 的指数/舍入运算
+// [OUTPUT]: 导出 WPrimeEngine 类，提供微分 W'bal 消耗/恢复模型、暂停实时恢复、离线恢复与 W4 低储备迟滞
+// [POS]: 无氧储备核心引擎，被 TelemetrySession 持有与驱动，无 UI 或 Storage 依赖
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+
 import Toybox.Lang;
 import Toybox.Math;
 
@@ -5,10 +10,11 @@ import Toybox.Math;
 // - P > CP: linear expenditure  B_new = max(0, B_old - (P - CP) * dt)
 // - P == CP: balance remains strictly unchanged (zero false recovery)
 // - P < CP: exponential recovery B_new = Wmax - (Wmax - B_old) * exp(-(CP - P) * dt / Wmax)
-// - Paused (Auto Pause / red light): real-time 0W physiological recovery via elapsedTime
+// - Paused (Auto Pause / red light / long rest): 0W physiological recovery via elapsedTime
 class WPrimeEngine {
     private const MAX_VALID_POWER = 2500;
-    private const MAX_PAUSE_STEP_MS = 3600000; // Up to 1h sleep/rest step so long manual pauses recover smoothly
+    private const MAX_PAUSE_STEP_MS = 3600000; // Cap single-step recovery integration at 1h
+    private const MAX_SANE_PAUSE_MS = 86400000; // Reject bogus >24h elapsed jumps
     private const M_E = 2.7182818;
 
     private var _cp as Float? = null;
@@ -16,6 +22,7 @@ class WPrimeEngine {
     private var _wBal as Float = 0.0;
     private var _lastTimerMs as Number = -1;
     private var _lastPauseElapsedMs as Number = -1;
+    private var _lastElapsedMs as Number = -1;
     private var _wasPaused as Boolean = false;
     private var _initialized as Boolean = false;
 
@@ -28,12 +35,22 @@ class WPrimeEngine {
     }
 
     function setConfig(cp as Number?, wPrimeJoules as Number?) as Void {
-        // Always break sampling timestamps on config toggle/update to avoid bridging across disabled intervals
+        var validCfg = (cp != null && cp > 0 && wPrimeJoules != null && wPrimeJoules > 0);
+        if (validCfg && isEnabled && _cp != null && _wPrimeMax != null &&
+            (cp as Number).toFloat() == (_cp as Float) &&
+            (wPrimeJoules as Number).toFloat() == (_wPrimeMax as Float)) {
+            // Unchanged W' settings (e.g. toggling powerSubSlot): preserve live timestamps without dropping 1s
+            return;
+        }
+        if (!validCfg && !isEnabled) {
+            return;
+        }
+        // Always break sampling timestamps on actual config toggle/update to avoid bridging across disabled intervals
         _lastTimerMs = -1;
         _lastPauseElapsedMs = -1;
         _wasPaused = false;
-        if (cp != null && cp > 0 && wPrimeJoules != null && wPrimeJoules > 0) {
-            var newMax = wPrimeJoules.toFloat();
+        if (validCfg) {
+            var newMax = (wPrimeJoules as Number).toFloat();
             if (!_initialized || _wPrimeMax == null || (_wPrimeMax as Float) <= 0.0) {
                 _wBal = newMax;
                 _initialized = true;
@@ -44,7 +61,7 @@ class WPrimeEngine {
                 if (ratio > 1.0) { ratio = 1.0; }
                 _wBal = newMax * ratio;
             }
-            _cp = cp.toFloat();
+            _cp = (cp as Number).toFloat();
             _wPrimeMax = newMax;
             isEnabled = true;
             syncOutputs();
@@ -61,6 +78,7 @@ class WPrimeEngine {
     function reset() as Void {
         _lastTimerMs = -1;
         _lastPauseElapsedMs = -1;
+        _lastElapsedMs = -1;
         _wasPaused = false;
         isLowReserve = false;
         if (_cp != null && _wPrimeMax != null) {
@@ -75,15 +93,19 @@ class WPrimeEngine {
     }
 
     function exportState() as Array<Object?> {
-        return [_wBal, _lastTimerMs];
+        return [_wBal, _lastTimerMs, _lastElapsedMs] as Array<Object?>;
     }
 
-    function restoreState(wBal as Float?, lastTimerMs as Number?) as Void {
+    function restoreState(wBal as Float?, lastTimerMs as Number?) as Boolean {
         if (!isEnabled || _wPrimeMax == null || wBal == null) {
-            return;
+            return false;
+        }
+        var wb = wBal as Float;
+        if (wb != wb || wb < -1.0e7 || wb > 1.0e7) {
+            return false;
         }
         var wMax = _wPrimeMax as Float;
-        var clamped = wBal;
+        var clamped = wb;
         if (clamped < 0.0) { clamped = 0.0; }
         if (clamped > wMax) { clamped = wMax; }
         _wBal = clamped;
@@ -92,6 +114,21 @@ class WPrimeEngine {
             _lastTimerMs = lastTimerMs;
         }
         _wasPaused = true;
+        syncOutputs();
+        return true;
+    }
+
+    // Credit physiological 0W recovery accrued while DataField was inactive during a pause
+    function applyOfflineRecovery(offlinePauseMs as Number?) as Void {
+        if (!isEnabled || !_initialized || _cp == null || _wPrimeMax == null || offlinePauseMs == null) {
+            return;
+        }
+        var pauseMs = offlinePauseMs as Number;
+        if (pauseMs <= 0 || pauseMs > MAX_SANE_PAUSE_MS) {
+            return;
+        }
+        var effDtMs = (pauseMs > MAX_PAUSE_STEP_MS) ? MAX_PAUSE_STEP_MS : pauseMs;
+        applyZeroWattRecovery(effDtMs);
         syncOutputs();
     }
 
@@ -102,7 +139,11 @@ class WPrimeEngine {
             return;
         }
 
-        // Real-time physiological recovery at 0W during Auto Pause / traffic light stops (TIMER_STATE_PAUSED)
+        if (elapsedMs != null && elapsedMs >= 0) {
+            _lastElapsedMs = elapsedMs;
+        }
+
+        // Real-time physiological recovery at 0W during Auto Pause / traffic light / long stops
         if (!isRecording) {
             _wasPaused = true;
             if (isPaused && elapsedMs != null) {
@@ -111,13 +152,9 @@ class WPrimeEngine {
                 } else if (elapsedMs > _lastPauseElapsedMs) {
                     var pauseDtMs = elapsedMs - _lastPauseElapsedMs;
                     _lastPauseElapsedMs = elapsedMs;
-                    if (pauseDtMs <= MAX_PAUSE_STEP_MS) {
-                        var cp = _cp as Float;
-                        var wMax = _wPrimeMax as Float;
-                        var pDt = pauseDtMs.toFloat() / 1000.0;
-                        var pFactor = Math.pow(M_E, -(cp * pDt) / wMax).toFloat();
-                        _wBal = wMax - ((wMax - _wBal) * pFactor);
-                        if (_wBal > wMax) { _wBal = wMax; }
+                    if (pauseDtMs <= MAX_SANE_PAUSE_MS) {
+                        var effDtMs = (pauseDtMs > MAX_PAUSE_STEP_MS) ? MAX_PAUSE_STEP_MS : pauseDtMs;
+                        applyZeroWattRecovery(effDtMs);
                         syncOutputs();
                     }
                 }
@@ -189,8 +226,22 @@ class WPrimeEngine {
         syncOutputs();
     }
 
+    private function applyZeroWattRecovery(dtMs as Number) as Void {
+        if (_cp == null || _wPrimeMax == null) {
+            return;
+        }
+        var cp = _cp as Float;
+        var wMax = _wPrimeMax as Float;
+        var pDt = dtMs.toFloat() / 1000.0;
+        var pFactor = Math.pow(M_E, -(cp * pDt) / wMax).toFloat();
+        _wBal = wMax - ((wMax - _wBal) * pFactor);
+        if (_wBal > wMax) {
+            _wBal = wMax;
+        }
+    }
+
     private function syncOutputs() as Void {
-        if (_wPrimeMax == null || _wPrimeMax <= 0.0) {
+        if (_wPrimeMax == null || (_wPrimeMax as Float) <= 0.0) {
             percent = null;
             isLowReserve = false;
             return;

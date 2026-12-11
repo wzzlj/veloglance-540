@@ -1,0 +1,680 @@
+#!/usr/bin/env bash
+# [INPUT]: Reads connectiq/manifest.xml, monkey.jungle, resources*/**/*.xml, source/*.mc, tools/*.swift, and CLAUDE.md files; invokes Connect IQ SDK (monkeyc, monkeydo) and OpenJDK 21 in full mode.
+# [OUTPUT]: Exits 0 only when all static, strict compile (-l 3 -w, zero warnings), Edge 540 VM unit test, and release artifact gates pass.
+# [POS]: Consolidated local and CI quality gate entrypoint (shackles_constitution hard gate) for VeloGlance 540.
+# [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONNECTIQ_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_ROOT="$(cd "$CONNECTIQ_DIR/.." && pwd)"
+
+STATIC_ONLY=0
+BUILD_PACKAGE=0
+TARGET_DEVICE="${TARGET_DEVICE:-edge540}"
+MIN_TESTS="${MIN_TESTS:-32}"
+MAX_PRG_BYTES="${MAX_PRG_BYTES:-65536}"
+
+discover_ciq_sdk() {
+    local base
+    for base in "$HOME/Library/Application Support/Garmin/ConnectIQ/Sdks" "$HOME/.Garmin/ConnectIQ/Sdks"; do
+        if [[ -d "$base" ]]; then
+            local latest
+            latest="$(find "$base" -maxdepth 1 -mindepth 1 -type d -name 'connectiq-sdk-*' 2>/dev/null | sort | tail -n 1 || true)"
+            if [[ -n "$latest" ]]; then
+                echo "$latest"
+                return 0
+            fi
+        fi
+    done
+    return 1
+}
+
+discover_java_home() {
+    if [[ -x "/usr/libexec/java_home" ]]; then
+        /usr/libexec/java_home -v 21 2>/dev/null && return 0
+    fi
+    if [[ -d "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" ]]; then
+        echo "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+        return 0
+    fi
+    if command -v java >/dev/null 2>&1; then
+        local jbin
+        jbin="$(command -v java)"
+        echo "$(cd "$(dirname "$jbin")/.." && pwd)"
+        return 0
+    fi
+    return 1
+}
+
+CIQ_SDK="${CIQ_SDK:-$(discover_ciq_sdk || true)}"
+JAVA_HOME="${JAVA_HOME:-$(discover_java_home || true)}"
+SIGNING_KEY="${SIGNING_KEY:-}"
+
+usage() {
+    cat <<'EOF'
+Usage: verify.sh [--static-only] [--package] [-h|--help]
+
+Options:
+  --static-only   Run zero-SDK static, XML, resource, anti-pattern, and GEB structural gates only.
+  --package       Also export Connect IQ Store .iq package matching manifest.xml version (full mode).
+  -h, --help      Show this help message.
+
+Environment overrides:
+  CIQ_SDK         Connect IQ SDK directory
+  JAVA_HOME       OpenJDK 21 home directory
+  SIGNING_KEY     Path to Garmin developer signing key (.der); never read or printed by this script
+  TARGET_DEVICE   Target device ID (default: edge540)
+  MIN_TESTS       Minimum passing simulator unit tests required (default: 32)
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --static-only)
+            STATIC_ONLY=1
+            shift
+            ;;
+        --package)
+            BUILD_PACKAGE=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "[FAIL] Unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+echo "=== [Gate 1] Static, Resource, Anti-Pattern & GEB Structural Checks ==="
+python3 - "$REPO_ROOT" "$CONNECTIQ_DIR" <<'PYEOF'
+import os
+import re
+import struct
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+repo_root = Path(sys.argv[1]).resolve()
+connectiq_dir = Path(sys.argv[2]).resolve()
+
+errors = []
+
+def fail(msg: str) -> None:
+    errors.append(msg)
+
+# 1. XML well-formedness on manifest.xml and all resources*/**/*.xml
+manifest_path = connectiq_dir / "manifest.xml"
+xml_files = [manifest_path]
+for res_dir in sorted(connectiq_dir.glob("resources*")):
+    if res_dir.is_dir():
+        xml_files.extend(sorted(res_dir.rglob("*.xml")))
+
+parsed_xml = {}
+for xf in xml_files:
+    if not xf.exists():
+        fail(f"Missing required XML file: {xf.relative_to(repo_root)}")
+        continue
+    try:
+        parsed_xml[xf] = ET.parse(xf)
+    except ET.ParseError as exc:
+        fail(f"Invalid XML in {xf.relative_to(repo_root)}: {exc}")
+
+# Verify manifest version attribute
+manifest_version = ""
+if manifest_path in parsed_xml:
+    root = parsed_xml[manifest_path].getroot()
+    app_el = None
+    for el in root.iter():
+        if el.tag.endswith("application"):
+            app_el = el
+            break
+    if app_el is None or not app_el.attrib.get("version", "").strip():
+        fail("connectiq/manifest.xml: missing non-empty iq:application version attribute")
+    else:
+        manifest_version = app_el.attrib.get("version", "").strip()
+
+# 2. Collect strings, properties, drawables, fonts & check bilingual parity
+def collect_string_ids(res_base: Path) -> set[str]:
+    ids = set()
+    for xf, tree in parsed_xml.items():
+        try:
+            xf.relative_to(res_base)
+        except ValueError:
+            continue
+        for el in tree.getroot().iter("string"):
+            sid = el.attrib.get("id")
+            if sid:
+                ids.add(sid)
+    return ids
+
+eng_dir = connectiq_dir / "resources"
+zhs_dir = connectiq_dir / "resources-zhs"
+eng_strings = collect_string_ids(eng_dir)
+zhs_strings = collect_string_ids(zhs_dir)
+
+if not eng_strings:
+    fail("No <string id=...> entries found under connectiq/resources/")
+if not zhs_strings:
+    fail("No <string id=...> entries found under connectiq/resources-zhs/")
+if eng_strings != zhs_strings:
+    only_eng = sorted(eng_strings - zhs_strings)
+    only_zhs = sorted(zhs_strings - eng_strings)
+    if only_eng:
+        fail(f"String IDs missing in resources-zhs: {', '.join(only_eng)}")
+    if only_zhs:
+        fail(f"Extra string IDs only in resources-zhs: {', '.join(only_zhs)}")
+
+prop_ids = set()
+drawable_ids = set()
+font_ids = set()
+for xf, tree in parsed_xml.items():
+    try:
+        xf.relative_to(eng_dir)
+    except ValueError:
+        continue
+    for el in tree.getroot().iter():
+        if el.tag == "property" and el.attrib.get("id"):
+            prop_ids.add(el.attrib["id"])
+        elif el.tag == "bitmap" and el.attrib.get("id"):
+            drawable_ids.add(el.attrib["id"])
+        elif el.tag == "font" and el.attrib.get("id"):
+            font_ids.add(el.attrib["id"])
+
+# Verify @Strings / @Properties / @Drawables references across XML files
+ref_re = re.compile(r"@(Strings|Properties|Drawables)\.([A-Za-z0-9_]+)")
+for xf in xml_files:
+    if not xf.exists():
+        continue
+    txt = xf.read_text(encoding="utf-8")
+    for kind, ref_id in ref_re.findall(txt):
+        if kind == "Strings" and ref_id not in eng_strings:
+            fail(f"{xf.relative_to(repo_root)}: unresolved @Strings.{ref_id}")
+        elif kind == "Properties" and ref_id not in prop_ids:
+            fail(f"{xf.relative_to(repo_root)}: unresolved @Properties.{ref_id}")
+        elif kind == "Drawables" and ref_id not in drawable_ids:
+            fail(f"{xf.relative_to(repo_root)}: unresolved @Drawables.{ref_id}")
+
+# 3. Font .fnt/.png asset check + BMFont binary/zero-clip/glyph-coverage & 4-band pixel-budget invariants
+fonts_xml = connectiq_dir / "resources" / "fonts" / "fonts.xml"
+if fonts_xml in parsed_xml:
+    fonts_dir = fonts_xml.parent
+    page_file_re = re.compile(r'file="([^"]+)"')
+    common_re = re.compile(r"^common\s+(.*)$", re.M)
+    char_kv_re = re.compile(r"(\w+)=(-?\d+)")
+    font_advances: dict[str, dict[int, int]] = {}
+    for el in parsed_xml[fonts_xml].getroot().iter("font"):
+        fid = el.attrib.get("id", "<unnamed>")
+        fname = el.attrib.get("filename", "")
+        if not fname:
+            fail(f"fonts.xml: font '{fid}' missing filename attribute")
+            continue
+        fnt_path = fonts_dir / fname
+        if not fnt_path.is_file() or fnt_path.stat().st_size == 0:
+            fail(f"fonts.xml: missing or empty font file {fnt_path.relative_to(repo_root)}")
+            continue
+        fnt_text = fnt_path.read_text(encoding="utf-8", errors="replace")
+        cm = common_re.search(fnt_text)
+        common_kv = {k: int(v) for k, v in char_kv_re.findall(cm.group(1))} if cm else {}
+        line_h = common_kv.get("lineHeight", 0)
+        base_h = common_kv.get("base", 0)
+        scale_w = common_kv.get("scaleW", 0)
+        scale_h = common_kv.get("scaleH", 0)
+
+        pages = page_file_re.findall(fnt_text)
+        png_w, png_h = scale_w, scale_h
+        if not pages:
+            png_fallback = fnt_path.with_suffix(".png")
+            if not png_fallback.is_file() or png_fallback.stat().st_size == 0:
+                fail(f"fonts.xml: no page file= in {fname} and missing {png_fallback.name}")
+        else:
+            for png_name in pages:
+                png_path = fonts_dir / png_name
+                if not png_path.is_file() or png_path.stat().st_size == 0:
+                    fail(f"fonts.xml: missing or empty bitmap sheet {png_path.relative_to(repo_root)} (referenced by {fname})")
+                else:
+                    hdr = png_path.read_bytes()[:24]
+                    if len(hdr) >= 24 and hdr[:8] == b"\x89PNG\r\n\x1a\n":
+                        png_w, png_h = struct.unpack(">II", hdr[16:24])
+                        if scale_w > 0 and scale_h > 0 and (png_w, png_h) != (scale_w, scale_h):
+                            fail(f"{fnt_path.relative_to(repo_root)}: PNG {png_w}x{png_h} != common scale {scale_w}x{scale_h}")
+
+        # BMFont Zero-Clip, Atlas Bounds, Vertical & Digit-Height Invariants
+        adv_map: dict[int, int] = {}
+        char_count = 0
+        for ln in fnt_text.splitlines():
+            if not ln.startswith("char "):
+                continue
+            kv = {k: int(v) for k, v in char_kv_re.findall(ln)}
+            if not {"id", "x", "y", "width", "height", "xoffset", "yoffset", "xadvance"}.issubset(kv):
+                continue
+            char_count += 1
+            cid, cx, cy, w, h = kv["id"], kv["x"], kv["y"], kv["width"], kv["height"]
+            xoff, yoff, xadv = kv["xoffset"], kv["yoffset"], kv["xadvance"]
+            adv_map[cid] = xadv
+            ch_repr = chr(cid) if 32 <= cid < 127 else f"#{cid}"
+            if xoff < 0 or (xoff + w) > xadv:
+                fail(
+                    f"{fnt_path.relative_to(repo_root)}: glyph '{ch_repr}' violates CIQ zero-clip bound "
+                    f"(xoffset={xoff}, width={w}, xoffset+width={xoff + w} > xadvance={xadv})"
+                )
+            if png_w > 0 and png_h > 0 and (cx + w > png_w or cy + h > png_h):
+                fail(f"{fnt_path.relative_to(repo_root)}: glyph '{ch_repr}' exceeds PNG atlas bounds {png_w}x{png_h}")
+            if line_h > 0 and (yoff + h) > line_h:
+                fail(f"{fnt_path.relative_to(repo_root)}: glyph '{ch_repr}' exceeds lineHeight ({yoff}+{h} > {line_h})")
+            if 48 <= cid <= 57 and base_h > 0 and h > base_h:
+                fail(f"{fnt_path.relative_to(repo_root)}: digit '{ch_repr}' height {h} > base {base_h}")
+        if char_count == 0:
+            fail(f"{fnt_path.relative_to(repo_root)}: no 'char' entries parsed")
+        font_advances[fname] = adv_map
+
+    def text_px(fnt_name: str, s: str) -> int:
+        adv = font_advances.get(fnt_name, {})
+        missing = [ch for ch in s if ord(ch) not in adv]
+        if missing:
+            fail(f"{fnt_name}: missing required glyph(s) {''.join(sorted(set(missing)))}")
+            return 0
+        return sum(adv[ord(ch)] for ch in s)
+
+    # Required Glyph Coverage across all 9 BMFonts (including Metric, Statute & Micro8 AM/PM + superscript hour)
+    required_glyphs = {
+        "barlow_68.fnt": "0123456789-",
+        "barlow_50.fnt": "0123456789-",
+        "barlow_44.fnt": "0123456789.-",
+        "barlow_36.fnt": "0123456789-/",
+        "barlow_24.fnt": "0123456789.+-",
+        "barlow_zone.fnt": "Z0123456789-:",
+        "barlow_sub_17.fnt": "0123456789.:/%+-kmhbpW' fit",
+        "barlow_lbl_13.fnt": "0123456789.:/%+-' AGLNPVWbhkmpsfit",
+        "barlow_micro_8.fnt": "0123456789AMP",
+    }
+    for f_name, req in required_glyphs.items():
+        if f_name in font_advances:
+            text_px(f_name, req)
+
+    # 4-Band Extreme Pixel-Budget Invariants
+    # (1) Bottom bar Metric & Statute Tier-2 worst-case <= 226px (31px icons + 2px pipes + 18px Tier-2 gaps = 51px)
+    if "barlow_lbl_13.fnt" in font_advances:
+        for label, sample in [("Metric", "999km9999m4500m"), ("Statute", "999mi32800ft14500ft")]:
+            tw = text_px("barlow_lbl_13.fnt", sample)
+            fw = tw + 51
+            if fw > 226:
+                fail(f"Bottom-bar {label} extreme-width exceeded: '{sample}' = {fw}px > 226px")
+
+    # (2) Top bar 12h+PM & 12h+ Garmin superscript-hour Tier-2 (full-size clock NEVER shrinks) <= 220px
+    if {"barlow_zone.fnt", "barlow_lbl_13.fnt", "barlow_micro_8.fnt"}.issubset(font_advances):
+        top_w = (
+            text_px("barlow_zone.fnt", "12:59") + 2 + text_px("barlow_micro_8.fnt", "PM") + 6
+            + text_px("barlow_micro_8.fnt", "12") + 1 + text_px("barlow_lbl_13.fnt", "59:59")
+            + 2 + text_px("barlow_lbl_13.fnt", "/") + text_px("barlow_lbl_13.fnt", "12:59:59")
+        )
+        if top_w > 220:
+            fail(f"Top-bar 12h+12h+ budget exceeded: {top_w}px > 220px")
+
+    # (3) HR Z5 200+ bpm fallback ("204" in barlow_24): 39 + w("204") + 6 <= 116px (before '/' at x=118)
+    if "barlow_24.fnt" in font_advances:
+        hr204_right = 39 + text_px("barlow_24.fnt", "204") + 6
+        if hr204_right > 116:
+            fail(f"HR Z5 204bpm pill right edge {hr204_right}px > 116px (collides with '/')")
+
+    # (4) Power Hero 4-digit sprint ("2488" in barlow_50 + overhang 2 + gap 8 + max(46, w("30s W"))) <= 224px
+    if {"barlow_50.fnt", "barlow_lbl_13.fnt"}.issubset(font_advances):
+        hero_w = text_px("barlow_50.fnt", "2488") + 2 + 8 + max(46, text_px("barlow_lbl_13.fnt", "30s W"))
+        if hero_w > 224:
+            fail(f"Power Hero 4-digit budget exceeded: {hero_w}px > 224px")
+
+    # (5) Standard Speed sub-row ("LP 34.2 / AVG 33.8" in sub_17, Tier-1 sepGap=2/lblGap=2) <= 161px (8px before wedge@177)
+    if {"barlow_sub_17.fnt", "barlow_lbl_13.fnt"}.issubset(font_advances):
+        spd_sub_w = (
+            text_px("barlow_lbl_13.fnt", "LP") + 2 + text_px("barlow_sub_17.fnt", "34.2") + 4
+            + text_px("barlow_lbl_13.fnt", "/") + text_px("barlow_lbl_13.fnt", "AVG") + 2
+            + text_px("barlow_sub_17.fnt", "33.8")
+        )
+        if spd_sub_w > 161:
+            fail(f"Speed LP/AVG standard sub-row {spd_sub_w}px > 161px (drops out of 14px fSubVal)")
+else:
+    fail("Missing connectiq/resources/fonts/fonts.xml")
+
+# 4. Forbidden patterns & key-leak guard
+# 4a. No tracked or in-repo .der/.key/.pem files (never read their contents)
+try:
+    tracked = subprocess.check_output(
+        ["git", "-C", str(repo_root), "ls-files"],
+        text=True,
+        stderr=subprocess.DEVNULL,
+    ).splitlines()
+    for rel in tracked:
+        if rel.endswith((".der", ".key", ".pem")):
+            fail(f"Forbidden signing key tracked in git: {rel}")
+except Exception:
+    pass
+
+for p in repo_root.rglob("*"):
+    if ".git" in p.parts:
+        continue
+    if p.is_file() and p.suffix.lower() in {".der", ".key", ".pem"}:
+        fail(f"Forbidden key file inside repository tree: {p.relative_to(repo_root)}")
+
+# 4b. Source & tool file checks (.mc <= 800 lines, Rez.Fonts refs, anti-patterns, GEB L3 headers)
+PROTOCOL_MARKER = "[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md"
+source_dir = connectiq_dir / "source"
+mc_files = sorted(source_dir.glob("*.mc")) if source_dir.is_dir() else []
+swift_files = sorted((connectiq_dir / "tools").glob("*.swift")) if (connectiq_dir / "tools").is_dir() else []
+
+if not mc_files:
+    fail("No .mc files found under connectiq/source/")
+
+rez_font_re = re.compile(r"Rez\.Fonts\.([A-Za-z0-9_]+)")
+cadence_div2_re = re.compile(r"\b(?:currentCadence|_cadence|cadenceVal)\b[^;\n]*/\s*2(?:\.0)?\b")
+println_re = re.compile(r"\bSystem\.print(?:ln)?\s*\(")
+abs_users_re = re.compile(r"/" + r"Users/[A-Za-z0-9_.-]+")
+hex_color_re = re.compile(r"\b0x([0-9A-Fa-f]{6})\b")
+VALID_MIP64 = {0x00, 0x55, 0xAA, 0xFF}
+
+for mc in mc_files:
+    rel = mc.relative_to(repo_root)
+    text = mc.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    is_test = mc.name.endswith("Test.mc")
+
+    if len(lines) > 800:
+        fail(f"{rel}: {len(lines)} lines exceeds 800-line ceiling")
+
+    # GEB L3 header completeness
+    head = "\n".join(lines[:25])
+    if PROTOCOL_MARKER not in head:
+        fail(f"{rel}: missing GEB L3 protocol marker '{PROTOCOL_MARKER}'")
+    for tag in ("[INPUT]:", "[OUTPUT]:", "[POS]:"):
+        if tag not in head:
+            fail(f"{rel}: missing GEB L3 header tag '{tag}'")
+
+    # Strip line comments for code-level anti-pattern scanning
+    code_lines = []
+    for idx, ln in enumerate(lines, 1):
+        stripped = ln.split("//", 1)[0]
+        code_lines.append((idx, stripped))
+
+    for idx, stripped in code_lines:
+        if cadence_div2_re.search(stripped):
+            fail(f"{rel}:{idx}: forbidden cadence/2 division detected")
+        if not is_test and println_re.search(stripped):
+            fail(f"{rel}:{idx}: stray System.print/println in production source")
+        if abs_users_re.search(stripped):
+            fail(f"{rel}:{idx}: hardcoded personal absolute path in source")
+        for fid in rez_font_re.findall(stripped):
+            if fid not in font_ids:
+                fail(f"{rel}:{idx}: unresolved Rez.Fonts.{fid}")
+        if mc.name == "LayoutMetrics.mc":
+            for hx in hex_color_re.findall(stripped):
+                val = int(hx, 16)
+                chs = {(val >> 16) & 0xFF, (val >> 8) & 0xFF, val & 0xFF}
+                if not (chs <= VALID_MIP64):
+                    fail(f"{rel}:{idx}: color 0x{hx} is off the 64-color MIP grid ({{00,55,AA,FF}})")
+
+for sw in swift_files:
+    rel = sw.relative_to(repo_root)
+    text = sw.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    head = "\n".join(lines[:25])
+    if PROTOCOL_MARKER not in head:
+        fail(f"{rel}: missing GEB L3 protocol marker '{PROTOCOL_MARKER}'")
+    for tag in ("[INPUT]:", "[OUTPUT]:", "[POS]:"):
+        if tag not in head:
+            fail(f"{rel}: missing GEB L3 header tag '{tag}'")
+    for idx, ln in enumerate(lines, 1):
+        code_part = ln.split("//", 1)[0]
+        if abs_users_re.search(code_part):
+            fail(f"{rel}:{idx}: hardcoded personal absolute path in tool script")
+
+# 4c. Scan scripts/*.sh & .github/workflows/*.yml for leaked personal absolute paths
+script_and_ci = sorted((connectiq_dir / "scripts").glob("*.sh")) + sorted((repo_root / ".github" / "workflows").glob("*.yml"))
+for sf in script_and_ci:
+    rel = sf.relative_to(repo_root)
+    for idx, ln in enumerate(sf.read_text(encoding="utf-8").splitlines(), 1):
+        if abs_users_re.search(ln):
+            fail(f"{rel}:{idx}: hardcoded personal absolute path in script/workflow")
+
+# 5. GEB L1 & L2 CLAUDE.md parity, version sync & parent link checks
+CODE_EXTS = {".mc", ".swift", ".sh", ".xml", ".jungle"}
+member_entry_re = re.compile(r"^\s*(?:[-*]\s*)?`?([A-Za-z0-9_./-]+(?:/|\.[A-Za-z0-9_]+))`?\s*[:：]")
+parent_re = re.compile(r"^\s*parent\s*:\s*`?([^\s`]+)`?", re.MULTILINE)
+
+for claude_md in sorted(repo_root.rglob("CLAUDE.md")):
+    if ".git" in claude_md.parts:
+        continue
+    rel = claude_md.relative_to(repo_root)
+    text = claude_md.read_text(encoding="utf-8")
+    if claude_md.parent == repo_root:
+        # L1 root map: verify manifest version parity
+        if manifest_version and f"v{manifest_version}" not in text:
+            fail(f"{rel}: L1 root map does not reflect manifest.xml version v{manifest_version}")
+        continue
+    if PROTOCOL_MARKER not in text:
+        fail(f"{rel}: missing GEB L2 protocol marker '{PROTOCOL_MARKER}'")
+
+    m_parent = parent_re.search(text)
+    if not m_parent:
+        fail(f"{rel}: missing 'parent:' link in L2 CLAUDE.md")
+    else:
+        parent_target = (claude_md.parent / m_parent.group(1)).resolve()
+        if not parent_target.is_file():
+            fail(f"{rel}: broken parent link '{m_parent.group(1)}'")
+
+    # Parse listed member entries (ignore metadata lines like module:/level:/parent:/protocol:)
+    META_KEYS = {"module", "level", "parent", "members", "protocol"}
+    listed_members = set()
+    for ln in text.splitlines():
+        m = member_entry_re.match(ln)
+        if not m:
+            continue
+        entry = m.group(1).strip()
+        if entry.rstrip("/") in META_KEYS:
+            continue
+        listed_members.add(entry)
+
+    # Check every listed member exists on disk (no ghost entries)
+    for entry in sorted(listed_members):
+        target = claude_md.parent / entry.rstrip("/")
+        if not target.exists():
+            fail(f"{rel}: ghost L2 member '{entry}' does not exist on disk")
+
+    # Check every direct code/config file in this module dir is listed in CLAUDE.md
+    listed_bare = {e.rstrip("/") for e in listed_members}
+    for child in sorted(claude_md.parent.iterdir()):
+        if child.name in {"CLAUDE.md", ".DS_Store"} or child.name.startswith("."):
+            continue
+        if child.is_file() and child.suffix in CODE_EXTS:
+            if child.name not in listed_bare:
+                fail(f"{rel}: unlisted module file '{child.name}' missing from L2 CLAUDE.md")
+
+if errors:
+    print(f"[FAIL] Static gate failed with {len(errors)} issue(s):", file=sys.stderr)
+    for err in errors:
+        print(f"  - {err}", file=sys.stderr)
+    sys.exit(1)
+
+print(
+    f"[PASS] Static gate clean "
+    f"({len(xml_files)} XMLs, {len(eng_strings)} eng/zhs strings, "
+    f"{len(font_ids)} BMFonts, {len(mc_files)} .mc, {len(swift_files)} .swift)."
+)
+PYEOF
+
+if [[ "$STATIC_ONLY" -eq 1 ]]; then
+    echo "=== Static-only verification PASSED ==="
+    exit 0
+fi
+
+# === Full Mode: Strict Compilation (-l 3 -w, Zero Warnings) + Artifact Check + Edge 540 VM Tests ===
+export JAVA_HOME
+export PATH="$JAVA_HOME/bin:$PATH"
+
+MONKEYC="$CIQ_SDK/bin/monkeyc"
+MONKEYDO="$CIQ_SDK/bin/monkeydo"
+CONNECTIQ_SIM="$CIQ_SDK/bin/connectiq"
+
+if [[ ! -x "$JAVA_HOME/bin/java" ]]; then
+    echo "[FAIL] Java not found at JAVA_HOME=$JAVA_HOME" >&2
+    exit 1
+fi
+if [[ ! -x "$MONKEYC" || ! -x "$MONKEYDO" ]]; then
+    echo "[FAIL] Connect IQ SDK tools not found under CIQ_SDK=$CIQ_SDK" >&2
+    exit 1
+fi
+if [[ -z "$SIGNING_KEY" || ! -f "$SIGNING_KEY" ]]; then
+    echo "[FAIL] Signing key not provided or missing. Pass SIGNING_KEY=/path/to/developer_key.der." >&2
+    exit 1
+fi
+
+mkdir -p "$CONNECTIQ_DIR/bin"
+
+run_monkeyc_strict() {
+    local label="$1"
+    shift
+    echo "--- Compiling: $label ---"
+    local out
+    local rc=0
+    out="$("$MONKEYC" "$@" 2>&1)" || rc=$?
+    if [[ -n "$out" ]]; then
+        echo "$out"
+    fi
+    if [[ "$rc" -ne 0 ]]; then
+        echo "[FAIL] $label failed with exit code $rc" >&2
+        exit "$rc"
+    fi
+    if echo "$out" | grep -qiE '(^|[[:space:]])WARNING:'; then
+        echo "[FAIL] $label produced compiler warnings (zero-warning gate violated)" >&2
+        exit 1
+    fi
+    echo "[PASS] $label (0 errors, 0 warnings)"
+}
+
+echo "=== [Gate 2] Strict Type-Check (-l 3 -w) Build ==="
+TEST_PRG="$CONNECTIQ_DIR/bin/VeloGlance-test.prg"
+RELEASE_PRG="$CONNECTIQ_DIR/bin/VeloGlance.prg"
+
+run_monkeyc_strict "Edge 540 Unit-Test PRG (-t -l 3 -w)" \
+    -t -d "$TARGET_DEVICE" -l 3 -w \
+    -f "$CONNECTIQ_DIR/monkey.jungle" \
+    -o "$TEST_PRG" \
+    -y "$SIGNING_KEY"
+
+run_monkeyc_strict "Edge 540 Release PRG (-r -l 3 -w)" \
+    -r -d "$TARGET_DEVICE" -l 3 -w \
+    -f "$CONNECTIQ_DIR/monkey.jungle" \
+    -o "$RELEASE_PRG" \
+    -y "$SIGNING_KEY"
+
+if [[ "$BUILD_PACKAGE" -eq 1 ]]; then
+    APP_VERSION="$(python3 - "$CONNECTIQ_DIR/manifest.xml" <<'PYEOF'
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+for el in root.iter():
+    if el.tag.endswith("application"):
+        print(el.attrib.get("version", "").strip())
+        break
+PYEOF
+)"
+    if [[ -z "$APP_VERSION" ]]; then
+        echo "[FAIL] Could not extract version from connectiq/manifest.xml" >&2
+        exit 1
+    fi
+    IQ_PATH="$CONNECTIQ_DIR/bin/VeloGlance-v${APP_VERSION}.iq"
+    run_monkeyc_strict "Connect IQ Store Package v${APP_VERSION} (-e -r -l 3 -w)" \
+        -e -r -l 3 -w \
+        -f "$CONNECTIQ_DIR/monkey.jungle" \
+        -o "$IQ_PATH" \
+        -y "$SIGNING_KEY"
+    if [[ ! -s "$IQ_PATH" ]]; then
+        echo "[FAIL] Exported .iq package is missing or empty: $IQ_PATH" >&2
+        exit 1
+    fi
+fi
+
+echo "=== [Gate 3] Release Artifact Size Check ==="
+PRG_BYTES="$(wc -c < "$RELEASE_PRG" | tr -d '[:space:]')"
+if [[ "$PRG_BYTES" -le 0 || "$PRG_BYTES" -ge "$MAX_PRG_BYTES" ]]; then
+    echo "[FAIL] Release PRG size ${PRG_BYTES} bytes out of bounds (must be 1..$((MAX_PRG_BYTES - 1)))" >&2
+    exit 1
+fi
+echo "[PASS] Release VeloGlance.prg size = ${PRG_BYTES} bytes (< ${MAX_PRG_BYTES})"
+
+echo "=== [Gate 4] Edge 540 Simulator VM Unit Tests (MIN_TESTS=${MIN_TESTS}) ==="
+if ! pgrep -fi "ConnectIQ.app/Contents/MacOS/simulator|bin/simulator" >/dev/null 2>&1; then
+    if [[ -x "$CONNECTIQ_SIM" ]]; then
+        echo "Starting Garmin Connect IQ Simulator..."
+        "$CONNECTIQ_SIM" >/dev/null 2>&1 &
+        for _ in $(seq 1 15); do
+            if pgrep -fi "ConnectIQ.app/Contents/MacOS/simulator|bin/simulator" >/dev/null 2>&1; then
+                sleep 2
+                break
+            fi
+            sleep 1
+        done
+    fi
+fi
+
+TEST_OUT=""
+TEST_RC=0
+TEST_OUT="$("$MONKEYDO" "$TEST_PRG" "$TARGET_DEVICE" -t 2>&1)" || TEST_RC=$?
+echo "$TEST_OUT"
+
+TEST_OUT="$TEST_OUT" python3 - "$TEST_RC" "$MIN_TESTS" <<'PYEOF'
+import os
+import re
+import sys
+
+rc = int(sys.argv[1])
+min_tests = int(sys.argv[2])
+out = os.environ.get("TEST_OUT", "")
+
+m = re.search(r"(PASSED|FAILED)\s*\(\s*passed=(\d+),\s*failed=(\d+),\s*errors=(\d+)\s*\)", out, re.IGNORECASE)
+if not m:
+    print(f"[FAIL] Could not parse Connect IQ unit-test summary line (rc={rc}; is the Simulator running?)", file=sys.stderr)
+    sys.exit(1)
+
+status = m.group(1).upper()
+passed, failed, errors = int(m.group(2)), int(m.group(3)), int(m.group(4))
+if status != "PASSED" or failed != 0 or errors != 0:
+    print(f"[FAIL] Simulator unit tests failed (status={status}, rc={rc}, passed={passed}, failed={failed}, errors={errors})", file=sys.stderr)
+    sys.exit(1)
+if passed < min_tests:
+    print(f"[FAIL] Expected at least {min_tests} passing tests, got {passed}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"[PASS] Edge 540 VM unit tests: passed={passed}, failed={failed}, errors={errors} (min={min_tests})")
+PYEOF
+
+echo "=== [Gate 5] Live Edge 540 Simulator Runtime Smoke (Release PRG) ==="
+python3 - "$MONKEYDO" "$RELEASE_PRG" "$TARGET_DEVICE" <<'PYEOF'
+import subprocess
+import sys
+
+monkeydo, prg, device = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    p = subprocess.run([monkeydo, prg, device], capture_output=True, text=True, timeout=5)
+    out = (p.stdout or "") + "\n" + (p.stderr or "")
+    print(out.strip(), file=sys.stderr)
+    print(f"[FAIL] Release PRG exited unexpectedly during 5s simulator smoke (rc={p.returncode})", file=sys.stderr)
+    sys.exit(1)
+except subprocess.TimeoutExpired as exc:
+    out = ""
+    if exc.stdout:
+        out += exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else exc.stdout
+    if exc.stderr:
+        out += "\n" + (exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else exc.stderr)
+    if "Error:" in out or "app crash" in out.lower() or "Exception" in out:
+        print(out.strip(), file=sys.stderr)
+        print("[FAIL] Runtime error detected during 5s Release PRG simulator smoke", file=sys.stderr)
+        sys.exit(1)
+    print("[PASS] Release PRG ran cleanly for 5s in Edge 540 Simulator (0 crashes, 0 exceptions)")
+PYEOF
+
+echo "=== ALL QUALITY GATES PASSED ==="

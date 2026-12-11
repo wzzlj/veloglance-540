@@ -5,6 +5,7 @@
         <property id="criticalPower" type="number">0</property>
         <property id="wPrimeJoules" type="number">20000</property>
         <property id="powerWindow" type="number">3</property>
+        <property id="powerSubSlot" type="number">0</property>
     </properties>
 
     <settings>
@@ -24,6 +25,14 @@
             <settingConfig type="list">
                 <listEntry value="3">@Strings.PowerMode3s</listEntry>
                 <listEntry value="1">@Strings.PowerMode1s</listEntry>
+                <listEntry value="10">@Strings.PowerMode10s</listEntry>
+                <listEntry value="30">@Strings.PowerMode30s</listEntry>
+            </settingConfig>
+        </setting>
+        <setting propertyKey="@Properties.powerSubSlot" title="@Strings.PowerSubSlotTitle">
+            <settingConfig type="list">
+                <listEntry value="0">@Strings.PowerSubSlotLp</listEntry>
+                <listEntry value="1">@Strings.PowerSubSlot30s</listEntry>
             </settingConfig>
         </setting>
     </settings>

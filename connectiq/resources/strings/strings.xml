@@ -7,4 +7,9 @@
     <string id="PowerModeTitle">Primary Power Window</string>
     <string id="PowerMode3s">3s Average</string>
     <string id="PowerMode1s">Instant (1s)</string>
+    <string id="PowerMode10s">10s Average</string>
+    <string id="PowerMode30s">30s Average</string>
+    <string id="PowerSubSlotTitle">Power Deck Sub-Metric</string>
+    <string id="PowerSubSlotLp">Lap Power (LP)</string>
+    <string id="PowerSubSlot30s">30s Power (30s)</string>
 </strings>
