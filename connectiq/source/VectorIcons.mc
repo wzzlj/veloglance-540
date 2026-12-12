@@ -1,6 +1,6 @@
-// [INPUT]: 依赖 Toybox.Graphics、Toybox.Lang、Toybox.Math 与 LayoutMetrics 调色板常量
-// [OUTPUT]: 导出零帧分配的矢量图元绘制函数（顶栏斜切速度条、心电波形心形、曲柄、里程、爬升、海拔、ClimbPro 坡度楔）
-// [POS]: connectiq/source 的无状态矢量图元渲染模块，被 TelemetryBands 调用
+// [INPUT]: 依赖 Toybox.Graphics、Toybox.Lang、Toybox.Math、LayoutMetrics 调色板常量与 RenderMetrics 响应式比例尺
+// [OUTPUT]: 导出零帧分配且按屏宽等比缩放的矢量图元绘制函数（顶栏斜切速度条、心电波形心形、曲柄、里程、爬升、海拔、ClimbPro 坡度楔）
+// [POS]: connectiq/source 的无状态矢量图元渲染模块，被 VeloGlanceView 与 TelemetryBands 调用
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 import Toybox.Graphics;
@@ -55,12 +55,13 @@ module VectorIcons {
         dc.fillPolygon(_quad as Array<Graphics.Point2D>);
     }
 
-    // Exact 2px slanted Live Speed accent bar flush under the obsidian top bar (0..50 km/h -> 0..canvasW)
+    // Exact scaled slanted Live Speed accent bar flush under the obsidian top bar (0..50 km/h -> 0..canvasW)
     function drawSpeedBar(
         dc as Graphics.Dc,
         speedKmh as Float?,
         y as Number,
         canvasW as Number,
+        barH as Number,
         isNight as Boolean
     ) as Void {
         if (speedKmh == null) {
@@ -73,87 +74,115 @@ module VectorIcons {
         var ratio = spd / LayoutMetrics.SPEED_BAR_MAX_KMH;
         if (ratio > 1.0) { ratio = 1.0; }
         var barW = Math.round(ratio * canvasW.toFloat()).toNumber();
-        if (barW < 4) { barW = 4; }
+        var minW = (barH * 2 > 4) ? (barH * 2) : 4;
+        if (barW < minW) { barW = minW; }
 
         var barCol = isNight ? LayoutMetrics.NIGHT_SPD_BAR_BASE : LayoutMetrics.DAY_SPD_BAR_BASE;
         dc.setColor(barCol, Graphics.COLOR_TRANSPARENT);
         if (barW >= canvasW) {
-            dc.fillRectangle(0, y, canvasW, LayoutMetrics.SPEED_BAR_H);
+            dc.fillRectangle(0, y, canvasW, barH);
         } else {
-            // Two exact 1px horizontal rows with crisp 1px slant tip (avoids CIQ polygon +1px inclusive-edge bloat)
-            dc.fillRectangle(0, y, barW, 1);
-            dc.fillRectangle(0, y + 1, (barW > 1) ? (barW - 1) : barW, 1);
+            // Exact 1px horizontal rows with crisp 45-deg slant tip (avoids CIQ polygon +1px inclusive-edge bloat)
+            for (var r = 0; r < barH; r += 1) {
+                var rowW = (barW > r) ? (barW - r) : 1;
+                dc.fillRectangle(0, y + r, rowW, 1);
+            }
         }
     }
 
-    // Vibrant 5-zone colored Heart icon (22x21px) with crisp 1px ECG pulse waveform inside
+    // Vibrant 5-zone colored Heart icon (22x21px @ 246w, scaled cleanly) with crisp ECG pulse waveform inside
     function drawHeartIcon(
         dc as Graphics.Dc,
         cx as Number,
         cy as Number,
         col as Number,
-        ecgCol as Number
+        ecgCol as Number,
+        rm as RenderMetrics
     ) as Void {
+        var r = rm.sx(6);
+        var dx = rm.sx(5);
+        var dy = rm.sx(3);
+        var rectH = rm.sx(4);
+        var triW = rm.sx(10);
+        var triBot = rm.sx(11);
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(cx - 5, cy - 3, 6);
-        dc.fillCircle(cx + 5, cy - 3, 6);
-        dc.fillRectangle(cx - 5, cy - 3, 10, 4);
-        fillTri(dc, cx - 10, cy, cx + 10, cy, cx, cy + 11);
+        dc.fillCircle(cx - dx, cy - dy, r);
+        dc.fillCircle(cx + dx, cy - dy, r);
+        dc.fillRectangle(cx - dx, cy - dy, dx * 2, rectH);
+        fillTri(dc, cx - triW, cy, cx + triW, cy, cx, cy + triBot);
 
-        // Crisp 1px ECG pulse line (lead-in -> R-peak -> S-dip -> rebound -> lead-out)
+        // Crisp ECG pulse line (1px on MIP 540/840/1040, 2px on high-PPI 550/850/1050/1060)
+        var pen = (rm.canvasW >= 380) ? 2 : 1;
+        var e7 = rm.sx(7);
+        var e4 = rm.sx(4);
+        var e2 = rm.sx(2);
+        var e1 = rm.sx(1);
+        var e3 = rm.sx(3);
         dc.setColor(ecgCol, Graphics.COLOR_TRANSPARENT);
-        dc.setPenWidth(1);
-        dc.drawLine(cx - 7, cy, cx - 4, cy);
-        dc.drawLine(cx - 4, cy, cx - 2, cy - 4);
-        dc.drawLine(cx - 2, cy - 4, cx + 1, cy + 4);
-        dc.drawLine(cx + 1, cy + 4, cx + 3, cy - 1);
-        dc.drawLine(cx + 3, cy - 1, cx + 7, cy);
-    }
-
-    // Static classic single-arm bicycle Crank + horizontal pedal bar icon (steady 1:30 pose)
-    function drawCrankIcon(dc as Graphics.Dc, cx as Number, cy as Number, col as Number) as Void {
-        var endX = cx + 6;
-        var endY = cy - 9;
-
-        dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        dc.setPenWidth(2);
-        dc.drawCircle(cx, cy + 1, 6);
-        dc.fillCircle(cx, cy + 1, 2);
-        dc.drawLine(cx, cy + 1, endX, endY);
-        dc.setPenWidth(3);
-        dc.drawLine(endX - 4, endY, endX + 4, endY);
+        dc.setPenWidth(pen);
+        dc.drawLine(cx - e7, cy, cx - e4, cy);
+        dc.drawLine(cx - e4, cy, cx - e2, cy - e4);
+        dc.drawLine(cx - e2, cy - e4, cx + e1, cy + e4);
+        dc.drawLine(cx + e1, cy + e4, cx + e3, cy - e1);
+        dc.drawLine(cx + e3, cy - e1, cx + e7, cy);
         dc.setPenWidth(1);
     }
 
-    // Crisp vector Distance route icon (11x10px: bottom-left origin dot -> winding route -> top-right destination dot)
-    function drawDistIcon(dc as Graphics.Dc, x as Number, midY as Number, col as Number) as Void {
-        var topY = midY - 4;
-        var botY = midY + 4;
+    // Static classic single-arm bicycle Crank + horizontal pedal bar icon (steady 1:30 pose, scaled cleanly)
+    function drawCrankIcon(dc as Graphics.Dc, cx as Number, cy as Number, col as Number, rm as RenderMetrics) as Void {
+        var offY = rm.sx(1);
+        var endX = cx + rm.sx(6);
+        var endY = cy - rm.sx(9);
+        var pedHalf = rm.sx(4);
+
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(x + 2, botY - 1, 2);
-        dc.fillCircle(x + 9, topY + 1, 2);
-        dc.setPenWidth(2);
-        dc.drawLine(x + 2, botY - 1, x + 5, midY + 1);
-        dc.drawLine(x + 5, midY + 1, x + 6, midY - 1);
-        dc.drawLine(x + 6, midY - 1, x + 9, topY + 1);
+        dc.setPenWidth(rm.sx(2));
+        dc.drawCircle(cx, cy + offY, rm.sx(6));
+        dc.fillCircle(cx, cy + offY, rm.sx(2));
+        dc.drawLine(cx, cy + offY, endX, endY);
+        dc.setPenWidth(rm.sx(3));
+        dc.drawLine(endX - pedHalf, endY, endX + pedHalf, endY);
         dc.setPenWidth(1);
     }
 
-    // Crisp vector Ascent icon (8x8px solid upward triangle)
-    function drawAscentIcon(dc as Graphics.Dc, x as Number, midY as Number, col as Number) as Void {
-        var topY = midY - 4;
-        var botY = midY + 4;
+    // Crisp vector Distance route icon (11x10px @ 246w, scaled cleanly)
+    function drawDistIcon(dc as Graphics.Dc, x as Number, midY as Number, col as Number, rm as RenderMetrics) as Void {
+        var halfH = rm.sx(4);
+        var topY = midY - halfH;
+        var botY = midY + halfH;
+        var d1 = rm.sx(1);
+        var x2 = x + rm.sx(2);
+        var x5 = x + rm.sx(5);
+        var x6 = x + rm.sx(6);
+        var x9 = x + rm.sx(9);
+        var r = rm.sx(2);
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        fillTri(dc, x + 4, topY, x, botY, x + 8, botY);
+        dc.fillCircle(x2, botY - d1, r);
+        dc.fillCircle(x9, topY + d1, r);
+        dc.setPenWidth(rm.sx(2));
+        dc.drawLine(x2, botY - d1, x5, midY + d1);
+        dc.drawLine(x5, midY + d1, x6, midY - d1);
+        dc.drawLine(x6, midY - d1, x9, topY + d1);
+        dc.setPenWidth(1);
     }
 
-    // Crisp vector Altitude icon (12x9px twin-peak mountain silhouette, distinct from ascent triangle)
-    function drawAltitudeIcon(dc as Graphics.Dc, x as Number, midY as Number, col as Number) as Void {
-        var topY = midY - 4;
-        var botY = midY + 4;
+    // Crisp vector Ascent icon (8x8px @ 246w solid upward triangle, scaled cleanly)
+    function drawAscentIcon(dc as Graphics.Dc, x as Number, midY as Number, col as Number, rm as RenderMetrics) as Void {
+        var halfH = rm.sx(4);
+        var topY = midY - halfH;
+        var botY = midY + halfH;
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        fillTri(dc, x, botY, x + 4, topY, x + 8, botY);
-        fillTri(dc, x + 5, botY, x + 9, topY + 3, x + 12, botY);
+        fillTri(dc, x + rm.sx(4), topY, x, botY, x + rm.sx(8), botY);
+    }
+
+    // Crisp vector Altitude icon (12x9px @ 246w twin-peak mountain silhouette, scaled cleanly)
+    function drawAltitudeIcon(dc as Graphics.Dc, x as Number, midY as Number, col as Number, rm as RenderMetrics) as Void {
+        var halfH = rm.sx(4);
+        var topY = midY - halfH;
+        var botY = midY + halfH;
+        dc.setColor(col, Graphics.COLOR_TRANSPARENT);
+        fillTri(dc, x, botY, x + rm.sx(4), topY, x + rm.sx(8), botY);
+        fillTri(dc, x + rm.sx(5), botY, x + rm.sx(9), topY + rm.sx(3), x + rm.sx(12), botY);
     }
 
     // 7-tier ClimbPro-inspired semantic color mapping for slope wedges
@@ -187,10 +216,10 @@ module VectorIcons {
         wedgeR as Number,
         wedgeBaseY as Number,
         maxWedgeH as Number,
+        baseThick as Number,
         trackCol as Number,
         isNight as Boolean
     ) as Void {
-        var baseThick = 3;
         var capH = maxWedgeH;
         if (capH < baseThick + 2) {
             capH = baseThick + 2;
@@ -226,8 +255,9 @@ module VectorIcons {
                 dc.fillRectangle(wedgeL, wedgeBaseY - baseThick, wedgeR - wedgeL, baseThick);
             }
         } else {
+            var nullThick = (baseThick > 2) ? (baseThick - 1) : 2;
             dc.setColor(trackCol, Graphics.COLOR_TRANSPARENT);
-            dc.fillRectangle(wedgeL, wedgeBaseY - 2, wedgeR - wedgeL, 2);
+            dc.fillRectangle(wedgeL, wedgeBaseY - nullThick, wedgeR - wedgeL, nullThick);
         }
     }
 }

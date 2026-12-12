@@ -1,6 +1,6 @@
 // [INPUT]: 依赖 tools/fonts/Barlow-Bold.ttf 与 macOS CoreGraphics/CoreText/ImageIO 框架
-// [OUTPUT]: 生成 9 套 7.5° 零裁切赛车斜体光学比例 Barlow Bold BMFont 字库与极细抗锯齿斜杠至 resources/fonts/
-// [POS]: connectiq/tools 的字体构建脚本，供资源更新时离线执行
+// [OUTPUT]: 生成 4 档分辨率（Edge 540/840、1040、550/850、1050/1060）各 9 套 7.5° 零裁切斜体 Barlow Bold BMFont 与 4 档高清启动图标
+// [POS]: connectiq/tools 的多分辨率字体与图标离线构建脚本，供资源更新时执行
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 import Foundation
@@ -9,15 +9,23 @@ import CoreText
 import ImageIO
 import UniformTypeIdentifiers
 
-// Generates 7.5-deg zero-clip motorsport Bold-Italic Barlow BMFonts for Edge 540 (246x322 MIP).
+// Generates 4 resolution tiers of 7.5-deg zero-clip motorsport Bold-Italic Barlow BMFonts
+// (S: 246x322, M: 282x470, L: 420x600, XL: 480x800) plus exact-size launcher icons (40/56/62/68 px).
 // Enforces Garmin CIQ invariant: xoffset >= 0 && (xoffset + width) <= xadvance on 100% of glyphs.
 struct FontSpec {
+    let id: String
     let name: String
     let targetCapPx: Int
     let chars: String
     let extraTracking: Int
     let slantDeg: Double
     let slashWidth: Double
+}
+
+struct TierSpec {
+    let dirName: String
+    let writeTierXml: Bool
+    let specs: [FontSpec]
 }
 
 struct RenderedGlyph {
@@ -103,9 +111,6 @@ func rasterizeHairlineSlash(targetCapPx: Int, slashWidth: Double, canvasW: Int, 
 
     let inkW = maxX - minX + 1
     let inkH = maxY - minY + 1
-    if maxX < minX || maxY < minY {
-        return RenderedGlyph(char: "/", codePoint: 47, inkX: originX, inkY: baselineY, inkW: 0, inkH: 0, pixels: [], rawAdvance: 4, drawOriginX: originX)
-    }
     var cropped = [UInt8](repeating: 0, count: inkW * inkH)
     for y in 0..<inkH {
         let srcRow = (minY + y) * canvasW + minX
@@ -195,9 +200,6 @@ func rasterizeChar(_ ch: Character, font: CTFont, canvasW: Int, canvasH: Int, ba
 
     let inkW = maxX - minX + 1
     let inkH = maxY - minY + 1
-    if maxX < minX || maxY < minY {
-        return RenderedGlyph(char: "/", codePoint: 47, inkX: originX, inkY: baselineY, inkW: 0, inkH: 0, pixels: [], rawAdvance: 4, drawOriginX: originX)
-    }
     var cropped = [UInt8](repeating: 0, count: inkW * inkH)
     for y in 0..<inkH {
         let srcRow = (minY + y) * canvasW + minX
@@ -293,7 +295,8 @@ func generateFont(ttfURL: URL, outDir: URL, spec: FontSpec) {
     let topPad = 1
     let bottomPad = 1
     let lineH = (globalMaxY - globalMinY) + topPad + bottomPad
-    let base = (baselineY - globalMinY) + topPad
+    let maxDigitH = inked.filter { $0.codePoint >= 48 && $0.codePoint <= 57 }.map { $0.inkH }.max() ?? 0
+    let base = min(lineH, max((baselineY - globalMinY) + topPad, maxDigitH))
 
     let pad = 2
     let atlasW = glyphs.reduce(pad) { $0 + max($1.inkW, 1) + pad }
@@ -363,27 +366,174 @@ func generateFont(ttfURL: URL, outDir: URL, spec: FontSpec) {
     print("Generated \(spec.name): pt=\(Int(ptSize)) capTarget=\(spec.targetCapPx) lineH=\(lineH) base=\(base) w8=\(adv8) atlas=\(atlasW)x\(atlasH)")
 }
 
+func generateLauncherIcon(sizePx: Int, drawablesDir: URL) {
+    try! FileManager.default.createDirectory(at: drawablesDir, withIntermediateDirectories: true)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bytesPerRow = sizePx * 4
+    var rgba = [UInt8](repeating: 0, count: bytesPerRow * sizePx)
+    rgba.withUnsafeMutableBytes { ptr in
+        guard let ctx = CGContext(
+            data: ptr.baseAddress,
+            width: sizePx,
+            height: sizePx,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { fatalError("Failed to create RGB CGContext") }
+
+        let s = CGFloat(sizePx)
+        // Warm off-white substrate with 1px subtle border
+        ctx.setFillColor(red: 246.0/255.0, green: 246.0/255.0, blue: 240.0/255.0, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))
+        ctx.setStrokeColor(red: 208.0/255.0, green: 208.0/255.0, blue: 202.0/255.0, alpha: 1.0)
+        ctx.setLineWidth(max(1.0, round(s / 35.0)))
+        ctx.stroke(CGRect(x: 0.5, y: 0.5, width: s - 1.0, height: s - 1.0))
+
+        // Top amber accent bar (scaled proportionally from 35x35 reference: x=14..21, top y=5..10)
+        let barW = round(s * 8.0 / 35.0)
+        let barH = round(s * 5.0 / 35.0)
+        let barX = round((s - barW) / 2.0)
+        let barY = s - round(s * 10.0 / 35.0)
+        ctx.setFillColor(red: 189.0/255.0, green: 140.0/255.0, blue: 19.0/255.0, alpha: 1.0)
+        ctx.fill(CGRect(x: barX, y: barY, width: barW, height: barH))
+
+        // Twin crisp obsidian left-pointing speed chevrons (scaled from 35x35 reference y=14..29)
+        ctx.setFillColor(red: 17.0/255.0, green: 17.0/255.0, blue: 17.0/255.0, alpha: 1.0)
+        let midY = s - (s * 21.5 / 35.0)
+        let halfH = s * 7.5 / 35.0
+        let chevThick = s * 3.8 / 35.0
+        let chevDx = s * 4.5 / 35.0
+        let leftTips: [CGFloat] = [s * 10.0 / 35.0, s * 19.5 / 35.0]
+        for tipX in leftTips {
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: tipX, y: midY))
+            p.addLine(to: CGPoint(x: tipX + chevDx, y: midY + halfH))
+            p.addLine(to: CGPoint(x: tipX + chevDx + chevThick, y: midY + halfH))
+            p.addLine(to: CGPoint(x: tipX + chevThick, y: midY))
+            p.addLine(to: CGPoint(x: tipX + chevDx + chevThick, y: midY - halfH))
+            p.addLine(to: CGPoint(x: tipX + chevDx, y: midY - halfH))
+            p.closeSubpath()
+            ctx.addPath(p)
+            ctx.fillPath()
+        }
+    }
+
+    // Repack RGBA -> 24-bit RGB (no alpha) for Garmin Connect IQ compatibility
+    var rgb = [UInt8](repeating: 0, count: sizePx * sizePx * 3)
+    for i in 0..<(sizePx * sizePx) {
+        rgb[i * 3]     = rgba[i * 4]
+        rgb[i * 3 + 1] = rgba[i * 4 + 1]
+        rgb[i * 3 + 2] = rgba[i * 4 + 2]
+    }
+    let data = Data(rgb)
+    guard let provider = CGDataProvider(data: data as CFData),
+          let cgImg = CGImage(
+            width: sizePx,
+            height: sizePx,
+            bitsPerComponent: 8,
+            bitsPerPixel: 24,
+            bytesPerRow: sizePx * 3,
+            space: colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+          ) else {
+        fatalError("Failed to create launcher icon CGImage")
+    }
+    let pngURL = drawablesDir.appendingPathComponent("launcher_icon.png")
+    guard let dest = CGImageDestinationCreateWithURL(pngURL as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        fatalError("Failed to create launcher icon destination \(pngURL.path)")
+    }
+    CGImageDestinationAddImage(dest, cgImg, nil)
+    if !CGImageDestinationFinalize(dest) {
+        fatalError("Failed to finalize launcher icon \(pngURL.path)")
+    }
+    let xml = "<drawables>\n    <bitmap id=\"LauncherIcon\" filename=\"launcher_icon.png\"/>\n</drawables>\n"
+    try! xml.write(to: drawablesDir.appendingPathComponent("drawables.xml"), atomically: true, encoding: .utf8)
+    print("Generated launcher icon \(sizePx)x\(sizePx) -> \(pngURL.path)")
+}
+
+func writeFontsXml(specs: [FontSpec], outDir: URL) {
+    var lines = ["<fonts>"]
+    for spec in specs {
+        lines.append("    <font id=\"\(spec.id)\" filename=\"\(spec.name).fnt\" antialias=\"true\"/>")
+    }
+    lines.append("</fonts>")
+    try! (lines.joined(separator: "\n") + "\n").write(
+        to: outDir.appendingPathComponent("fonts.xml"),
+        atomically: true,
+        encoding: .utf8
+    )
+}
+
 let scriptURL = URL(fileURLWithPath: #filePath).standardizedFileURL
 let defaultRoot = scriptURL.deletingLastPathComponent().deletingLastPathComponent()
 let root: URL = (CommandLine.arguments.count > 1)
     ? URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
     : defaultRoot
 let ttfURL = root.appendingPathComponent("tools/fonts/Barlow-Bold.ttf")
-let outDir = root.appendingPathComponent("resources/fonts")
-try! FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
-let specs: [FontSpec] = [
-    FontSpec(name: "barlow_68", targetCapPx: 68, chars: "0123456789-", extraTracking: 1, slantDeg: 7.5, slashWidth: 0.0),
-    FontSpec(name: "barlow_50", targetCapPx: 50, chars: "0123456789-", extraTracking: 1, slantDeg: 7.5, slashWidth: 0.0),
-    FontSpec(name: "barlow_44", targetCapPx: 44, chars: "0123456789.-", extraTracking: 1, slantDeg: 7.5, slashWidth: 0.0),
-    FontSpec(name: "barlow_36", targetCapPx: 36, chars: "0123456789-/", extraTracking: 1, slantDeg: 7.5, slashWidth: 1.4),
-    FontSpec(name: "barlow_24", targetCapPx: 24, chars: "0123456789.:+-", extraTracking: 1, slantDeg: 7.5, slashWidth: 0.0),
-    FontSpec(name: "barlow_zone", targetCapPx: 18, chars: "Z0123456789-:", extraTracking: 1, slantDeg: 7.5, slashWidth: 0.0),
-    FontSpec(name: "barlow_sub_17", targetCapPx: 14, chars: "0123456789.:/%+-fhikmptbW' ", extraTracking: 1, slantDeg: 7.5, slashWidth: 1.0),
-    FontSpec(name: "barlow_lbl_13", targetCapPx: 11, chars: "0123456789.:/%+-' AGKLNPVWbfhikmpst", extraTracking: 0, slantDeg: 7.5, slashWidth: 1.0),
-    FontSpec(name: "barlow_micro_8", targetCapPx: 8, chars: "0123456789AMP", extraTracking: 0, slantDeg: 7.5, slashWidth: 0.0),
+func makeTierSpecs(
+    caps: [Int],
+    bioSlash: Double,
+    subSlash: Double,
+    largeTrack: Int,
+    midTrack: Int,
+    lblTrack: Int
+) -> [FontSpec] {
+    return [
+        FontSpec(id: "FontPower68",   name: "barlow_68",     targetCapPx: caps[0], chars: "0123456789-",                        extraTracking: largeTrack, slantDeg: 7.5, slashWidth: 0.0),
+        FontSpec(id: "FontPower50",   name: "barlow_50",     targetCapPx: caps[1], chars: "0123456789-",                        extraTracking: largeTrack, slantDeg: 7.5, slashWidth: 0.0),
+        FontSpec(id: "FontSpeed44",   name: "barlow_44",     targetCapPx: caps[2], chars: "0123456789.-",                       extraTracking: largeTrack, slantDeg: 7.5, slashWidth: 0.0),
+        FontSpec(id: "FontBio36",     name: "barlow_36",     targetCapPx: caps[3], chars: "0123456789-/",                       extraTracking: largeTrack, slantDeg: 7.5, slashWidth: bioSlash),
+        FontSpec(id: "FontGrade24",   name: "barlow_24",     targetCapPx: caps[4], chars: "0123456789.:+-",                     extraTracking: midTrack,   slantDeg: 7.5, slashWidth: 0.0),
+        FontSpec(id: "FontZoneBadge", name: "barlow_zone",   targetCapPx: caps[5], chars: "Z0123456789-:",                      extraTracking: midTrack,   slantDeg: 7.5, slashWidth: 0.0),
+        FontSpec(id: "FontSub17",     name: "barlow_sub_17", targetCapPx: caps[6], chars: "0123456789.:/%+-fhikmptbW' ",        extraTracking: midTrack,   slantDeg: 7.5, slashWidth: subSlash),
+        FontSpec(id: "FontLbl13",     name: "barlow_lbl_13", targetCapPx: caps[7], chars: "0123456789.:/%+-' AGKLNPVWbfhikmpst", extraTracking: lblTrack,   slantDeg: 7.5, slashWidth: subSlash),
+        FontSpec(id: "FontMicro8",    name: "barlow_micro_8", targetCapPx: caps[8], chars: "0123456789AMP",                     extraTracking: 0,          slantDeg: 7.5, slashWidth: 0.0),
+    ]
+}
+
+let tiers: [TierSpec] = [
+    // Tier S (246x322: edge540, edge840) — byte-identical to v2.4.0 reference fonts
+    TierSpec(dirName: "resources", writeTierXml: false, specs: makeTierSpecs(
+        caps: [68, 50, 44, 36, 24, 18, 14, 11, 8],
+        bioSlash: 1.4, subSlash: 1.0, largeTrack: 1, midTrack: 1, lblTrack: 0
+    )),
+    // Tier M (282x470: edge1040, ~1.14x width scale)
+    TierSpec(dirName: "resources-edge-m", writeTierXml: true, specs: makeTierSpecs(
+        caps: [78, 57, 50, 41, 27, 20, 16, 12, 9],
+        bioSlash: 1.6, subSlash: 1.2, largeTrack: 1, midTrack: 1, lblTrack: 0
+    )),
+    // Tier L (420x600: edge550, edge850, ~1.69x width scale)
+    TierSpec(dirName: "resources-edge-l", writeTierXml: true, specs: makeTierSpecs(
+        caps: [115, 84, 74, 61, 40, 30, 23, 18, 13],
+        bioSlash: 2.4, subSlash: 1.7, largeTrack: 2, midTrack: 1, lblTrack: 0
+    )),
+    // Tier XL (480x800: edge1050, edge1060, ~1.93x width scale)
+    TierSpec(dirName: "resources-edge-xl", writeTierXml: true, specs: makeTierSpecs(
+        caps: [131, 96, 85, 69, 46, 35, 27, 21, 15],
+        bioSlash: 2.7, subSlash: 2.0, largeTrack: 2, midTrack: 1, lblTrack: 0
+    )),
 ]
 
-for spec in specs {
-    generateFont(ttfURL: ttfURL, outDir: outDir, spec: spec)
+for tier in tiers {
+    let outDir = root.appendingPathComponent(tier.dirName).appendingPathComponent("fonts")
+    try! FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+    print("=== Baking tier: \(tier.dirName) ===")
+    for spec in tier.specs {
+        generateFont(ttfURL: ttfURL, outDir: outDir, spec: spec)
+    }
+    if tier.writeTierXml {
+        writeFontsXml(specs: tier.specs, outDir: outDir)
+    }
 }
+
+// High-res exact launcher icons per Edge device compiler.json (35x35 in resources/drawables stays untouched)
+generateLauncherIcon(sizePx: 40, drawablesDir: root.appendingPathComponent("resources-edge-m/drawables"))
+generateLauncherIcon(sizePx: 56, drawablesDir: root.appendingPathComponent("resources-edge-l/drawables"))
+generateLauncherIcon(sizePx: 68, drawablesDir: root.appendingPathComponent("resources-icon-68/drawables"))
+generateLauncherIcon(sizePx: 62, drawablesDir: root.appendingPathComponent("resources-icon-62/drawables"))

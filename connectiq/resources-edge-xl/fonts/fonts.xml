@@ -1,0 +1,11 @@
+<fonts>
+    <font id="FontPower68" filename="barlow_68.fnt" antialias="true"/>
+    <font id="FontPower50" filename="barlow_50.fnt" antialias="true"/>
+    <font id="FontSpeed44" filename="barlow_44.fnt" antialias="true"/>
+    <font id="FontBio36" filename="barlow_36.fnt" antialias="true"/>
+    <font id="FontGrade24" filename="barlow_24.fnt" antialias="true"/>
+    <font id="FontZoneBadge" filename="barlow_zone.fnt" antialias="true"/>
+    <font id="FontSub17" filename="barlow_sub_17.fnt" antialias="true"/>
+    <font id="FontLbl13" filename="barlow_lbl_13.fnt" antialias="true"/>
+    <font id="FontMicro8" filename="barlow_micro_8.fnt" antialias="true"/>
+</fonts>

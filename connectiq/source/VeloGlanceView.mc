@@ -1,5 +1,5 @@
 // [INPUT]: 依赖 Toybox.Activity/Graphics/Lang/WatchUi、TelemetrySession、RenderMetrics、TelemetryBands、PowerDeckRenderer、VectorIcons 与 LayoutMetrics
-// [OUTPUT]: 导出 VeloGlanceView 类（WatchUi.DataField 视图壳），扁平调度各带级渲染以严控 Edge 540 VM 栈深度
+// [OUTPUT]: 导出 VeloGlanceView 类（WatchUi.DataField 视图壳），面向 Edge 540/840/1040/550/850/1050/1060 扁平调度带级渲染
 // [POS]: connectiq/source 的 DataField 顶层视图壳，由 VeloGlanceApp 实例化并驱动
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -8,7 +8,7 @@ import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.WatchUi;
 
-// VeloGlanceView: Thin Edge 540 Complex DataField shell (246 x 322 px) — v2.4.0 Motorsport-Italic
+// VeloGlanceView: Thin Edge Series Complex DataField shell (540/840/1040/550/850/1050/1060) — v2.5.0 Motorsport-Italic
 // Flat band-level dispatch directly from onUpdate() keeps DataField VM peak stack depth minimal.
 class VeloGlanceView extends WatchUi.DataField {
     private var _session as TelemetrySession;
@@ -68,14 +68,14 @@ class VeloGlanceView extends WatchUi.DataField {
         dc.setColor(fg, isNight ? LayoutMetrics.NIGHT_BG : LayoutMetrics.DAY_BG);
         dc.clear();
 
-        if (_rm.canvasH < 260 || _rm.canvasW < 180) {
+        if (_rm.isCompact) {
             TelemetryBands.drawCompactLayout(dc, _session, _rm, fg, muted, track, zoneColors, isNight);
             return;
         }
 
         // Flat top-level dispatch: each band pops its stack frame before the next begins
         TelemetryBands.drawTopTimeBar(dc, _session, _rm, isNight);
-        VectorIcons.drawSpeedBar(dc, _session.speedKmh, _rm.speedBarY, _rm.canvasW, isNight);
+        VectorIcons.drawSpeedBar(dc, _session.speedKmh, _rm.speedBarY, _rm.canvasW, _rm.speedBarH, isNight);
         TelemetryBands.drawSpeed(dc, _session, _rm, fg, muted, divCol);
         TelemetryBands.drawGrade(dc, _session, _rm, fg, muted, track, isNight);
         PowerDeckRenderer.drawHero(dc, _session, _rm, fg, muted, track, zoneColors, isNight);

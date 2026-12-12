@@ -1,5 +1,5 @@
 // [INPUT]: 依赖 Toybox.Activity/Application.Properties/Application.Storage/Lang/Math/Time/UserProfile 与四大算法引擎
-// [OUTPUT]: 导出 TelemetrySession 类，封装骑行遥测编排、心率区间、速度回退、传感器校验与 vg_ckpt_v1 持久化
+// [OUTPUT]: 导出 TelemetrySession 类，自动读取佳明原生 FTP/自定义功率区/骑行心率区，封装遥测编排、速度回退与 vg_ckpt_v1 持久化
 // [POS]: 遥测领域唯一编排层，解耦 VeloGlanceView 与算法/存储细节，零 Graphics/WatchUi 依赖
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -60,6 +60,13 @@ class TelemetrySession {
     public var lapTimeSec as Number = 0;
     public var isLap1 as Boolean = true;
 
+    // Live Garmin native profile telemetry surfaced read-only in on-device & Connect IQ settings
+    public var activeFtp as Number = 250;
+    public var ftpIsNative as Boolean = false;
+    public var powerZonesNative as Boolean = false;
+    public var ftpDisplayStr as String = "250 W";
+    public var powerZonesDisplayStr as String = "";
+
     private var _hrZones as Array<Number> = [95, 115, 134, 152, 171, 190];
 
     // Ride-level spike-filtered speed fallback & session lifecycle state
@@ -91,8 +98,8 @@ class TelemetrySession {
     }
 
     static function isValidHrZones(z as Array<Number>?) as Boolean {
-        if (z == null || z.size() < 6 || z[0] <= 0 || z[5] > 230) { return false; }
-        // Strictly monotonic check catches Garmin's uninitialized 0xFF (255) sport MaxHR bug
+        if (z == null || z.size() < 6 || z[0] < 0 || z[1] <= 0 || z[5] > 230) { return false; }
+        // Strictly monotonic check allows Garmin Edge cycling minZ1==0 while blocking 0xFF (255) uninitialized MaxHR
         for (var i = 0; i < 5; i += 1) {
             if (z[i] >= z[i + 1]) { return false; }
         }
@@ -153,28 +160,71 @@ class TelemetrySession {
         return Math.round(a).toNumber();
     }
 
+    // Reads Garmin native cycling FTP & custom power zones directly from UserProfile (CIQ 5.2.2+ / Edge 40/50/60).
+    // Falls back gracefully to 250W / Coggan 7-zone on older firmware or unconfigured devices, and mirrors read-only
+    // strings to Application.Properties so riders see their exact active FTP & zones in Connect IQ & on-device settings.
+    function loadNativePowerProfile() as Void {
+        var resolvedFtp = 250;
+        var isNativeFtp = false;
+        if (UserProfile has :getFunctionalThresholdPower) {
+            try {
+                var rawFtp = UserProfile.getFunctionalThresholdPower(Activity.SPORT_CYCLING);
+                if (rawFtp != null && (rawFtp as Number) >= 50 && (rawFtp as Number) <= 600) {
+                    resolvedFtp = rawFtp as Number;
+                    isNativeFtp = true;
+                }
+            } catch (e) {
+                // Keep 250W fallback on unexpected profile error
+            }
+        }
+        activeFtp = resolvedFtp;
+        ftpIsNative = isNativeFtp;
+
+        var rawZones = null as Array<Number>?;
+        if (UserProfile has :getPowerZones) {
+            try {
+                rawZones = UserProfile.getPowerZones(Activity.SPORT_CYCLING);
+            } catch (e) {
+                rawZones = null;
+            }
+        }
+        powerEngine.setConfig(activeFtp, readNumberProp("powerWindow", 3));
+        powerZonesNative = powerEngine.setCustomPowerZones(rawZones);
+
+        ftpDisplayStr = activeFtp.format("%d") + (ftpIsNative ? " W (Garmin)" : " W (Default)");
+        powerZonesDisplayStr = (powerZonesNative ? "Garmin " : "Auto ") + powerEngine.zoneSummaryStr;
+        syncReadOnlyProp("detectedFtp", ftpDisplayStr);
+        syncReadOnlyProp("detectedPowerZones", powerZonesDisplayStr);
+    }
+
+    private function syncReadOnlyProp(key as String, val as String) as Void {
+        try {
+            var cur = Properties.getValue(key);
+            if (!(cur instanceof String) || !(cur as String).equals(val)) {
+                Properties.setValue(key, val);
+            }
+        } catch (e) {
+            // Ignore property write errors in unit-test or constrained environments
+        }
+    }
+
     function reloadSettings() as Void {
-        var ftp = readNumberProp("fallbackFtp", 250);
-        if (ftp <= 0) { ftp = 250; }
-        else if (ftp < 50) { ftp = 50; }
-        else if (ftp > 600) { ftp = 600; }
+        loadNativePowerProfile();
         var enableWp = readBoolProp("enableWPrime", true);
         var cp = readNumberProp("criticalPower", 0);
         if (cp < 0) { cp = 0; }
         else if (cp > 600) { cp = 600; }
         var wPrime = readNumberProp("wPrimeJoules", 20000);
-        if (wPrime <= 0 || wPrime < 1000) { wPrime = 20000; }
+        if (wPrime < 1000) { wPrime = 20000; }
         else if (wPrime > 50000) { wPrime = 50000; }
-        var win = readNumberProp("powerWindow", 3);
         var subSlot = readNumberProp("powerSubSlot", 0);
 
         powerSubSlot = (subSlot == 1) ? 1 : 0;
-        powerEngine.setConfig(ftp, win);
 
         if (!enableWp) {
             wPrimeEngine.setConfig(null, null);
         } else {
-            wPrimeEngine.setConfig((cp > 0) ? cp : ftp, wPrime);
+            wPrimeEngine.setConfig((cp > 0) ? cp : activeFtp, wPrime);
         }
 
         loadHrZones();
@@ -300,7 +350,7 @@ class TelemetrySession {
     }
 
     function onTimerStart() as Void {
-        loadHrZones();
+        reloadSettings();
     }
 
     function onTimerLap() as Void {

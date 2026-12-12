@@ -1,8 +1,19 @@
-# VeloGlance 540 `v2.4.0`
+# VeloGlance `v2.5.0`
 
-专为 **Garmin Edge 540**（`246 × 322 px` 64 色 MIP 反射屏）打造的高对比度 Connect IQ 全屏数据字段（Complex DataField）。围绕 **35 km/h 强光一瞥即读、纯白无卡片赛车斜体排印（7.5° Barlow Bold Italic）、自动公/英制单位与跨地区像素级一致** 设计，涵盖顶栏实时速度色带、`1s / 3s / 10s / 30s` 68 px 巨幅功率主区、W′ 无氧余额、ClimbPro 坡度楔形、心电波形 5 色心形、Z5 红区告警与气压海拔。
+专为 **Garmin Edge 全系列（540 / 840 / 1040 / 550 / 850 / 1050 / 1060）** 打造的高对比度 Connect IQ 全屏数据字段（Complex DataField）。围绕 **35 km/h 强光一瞥即读、纯白无卡片赛车斜体排印（7.5° Barlow Bold Italic）、4 档分辨率独立光学字库、自动公/英制单位与跨地区像素级一致** 设计，涵盖顶栏实时速度色带、`1s / 3s / 10s / 30s` 巨幅功率主区、Zwift 6 区时间堆叠条、W′ 无氧余额、ClimbPro 坡度楔形、悬浮 36 秒心率折线、心电 5 色心形、Z5 红区告警与气压海拔。
 
-> A Garmin **Edge 540** (`246 × 322 px`, 64-color reflective MIP) Connect IQ Complex DataField featuring a deckless pure-white motorsport-italic design powered by 9 zero-clip 7.5° Barlow Bold Italic BMFonts, automatic Metric/Statute unit adaptation (`km/h · km · m` & `mph · mi · ft`), 2px live-speed accent bar, Zwift-style 6-zone stacked power time bar, floating 36s HR trend sparkline, selectable `1s / 3s / 10s / 30s` power windows, exact 64-color MIP Day/Night palettes, and single-glance telemetry.
+> A Garmin **Edge Series** (`Edge 540 / 840 / 1040 / 550 / 850 / 1050 / 1060`) Connect IQ Complex DataField featuring a deckless pure-white motorsport-italic design powered by 4 resolution-matched tiers of 9 zero-clip 7.5° Barlow Bold Italic BMFonts, automatic Metric/Statute unit adaptation (`km/h · km · m` & `mph · mi · ft`), slanted live-speed accent bar, Zwift-style 6-zone stacked power time bar, floating 36s HR trend sparkline, selectable `1s / 3s / 10s / 30s` power windows, exact 64-color MIP Day/Night palettes, and single-glance telemetry.
+
+---
+
+## 支持机型矩阵 / Supported Garmin Edge Models
+
+| 档位 / Tier | 机型 / Models | 屏幕分辨率 / Resolution | 字库倍率 / Font Tier | 启动图标 / Launcher Icon |
+| :--- | :--- | :--- | :--- | :--- |
+| **Tier S** | Edge 540 / 540 Solar, Edge 840 / 840 Solar | `246 × 322` (64-color MIP) | `1.00×` (`resources/fonts`) | `35 × 35` |
+| **Tier M** | Edge 1040 / 1040 Solar | `282 × 470` (64-color MIP) | `1.14×` (`resources-edge-m`) | `40 × 40` |
+| **Tier L** | Edge 550, Edge 850 | `420 × 600` (16-bit LCD) | `1.69×` (`resources-edge-l`) | `56 × 56` |
+| **Tier XL** | Edge 1050, Edge 1060 | `480 × 800` (16-bit LCD) | `1.93×` (`resources-edge-xl`) | `68 × 68` (1050) / `62 × 62` (1060) |
 
 ---
 
@@ -16,8 +27,8 @@
   - 右侧：`24 px` 斜体坡度数字 + `%` 与 ClimbPro 风格 7 色实心斜坡楔形（`±1.0%` 平路防锯齿、`12%` 满格、25 m 距离抽稀快捷窗口、低速停走缓存过期与气压跳变过滤）。
 - **无卡片 68 px 巨幅功率主区 + 30s 滚动功率 + 纯 64 色 MIP 日/夜双盘**：
   - 全屏纯白无灰卡基底，顶沿集成 **Zwift 风格 6 功率区时间堆叠状态条**（`220 × 6 px`，按 1 Hz 整秒骑行时间比例实时堆叠，未骑区间不占位，已骑保底 `3 px`、`Z6+Z7` 合并于第 6 段；当前所在区间增高至 `10 px` 并保底 `12 px` 宽，白天以 `1 px` 黑外 + `1 px` 白内双框强调、夜间以 `1 px` 纯白框强调，Auto Pause 与 0W 滑行冻结且随 `vg_ckpt_v1` 持久化）。
-  - **68 px 赛车斜体主功率**：`≥ 1000 W` 冲刺自动切 `50 px` 并内置斜体悬伸防撞补偿；支持 `1s / 3s / 10s / 30s` 四档主功率平滑窗口；右侧同轴叠柱基线贴齐主功率底线，上方为专用 `barlow_zone` 斜体实心 `Z1–Z7` 徽章（夜间高亮度区间自动切黑字反差），下方紧贴斜体窗口单位（`3s W` / `30s W` 等）。区间采用 **Zwift 阈值（60/75/90/105/118% + Z7 >150%）**，白天与夜间全量色值严格落在 64 色 MIP 硬件网格 `{00, 55, AA, FF}`（白天：`Z1 0x555555` / `Z2 0x0055AA` / `Z3 0x00AA00` / `Z4 0xAA5500` / `Z5 0xFF5500` / `Z6 0xAA0000` / `Z7 0x5500AA`；告警胶囊 `0xFF0000`）。
-  - **竖线分隔副行 + 微分 W′bal**：下方居中 `NP | LP | W'` 或 `NP | 30s | W'`（通过设置项 `powerSubSlot` 在**圈均功率 `LP`** 与 **30 秒滚动功率 `30s`** 间自由切换）；内置标准微分 **W′bal 无氧余额模型**（默认开启、`CP` 为 `0` 时自动跟随 `FTP = 250 W`、`W' = 20000 J`，余额 `≤ 20%` 触发 / `≥ 25%` 解除 **W4 鲜红胶囊告警**；关闭 `W'` 时自动隐藏并居中剩余两项）。
+  - **68 px 赛车斜体主功率 + 100% 自动跟随佳明原生 FTP 与自定义功率区**：`≥ 1000 W` 冲刺自动切副档字号并内置斜体悬伸防撞补偿；支持 `1s / 3s / 10s / 30s` 四档主功率平滑窗口；右侧同轴叠柱基线贴齐主功率底线，上方为专用 `barlow_zone` 斜体实心 `Z1–Z7` 徽章（夜间高亮度区间自动切黑字反差），下方紧贴斜体窗口单位（`3s W` / `30s W` 等）。**自动直读码表原生 FTP 与自定义骑行功率区**（在 Garmin Connect 自由修改每区瓦数/百分比，赛中显示与赛后 Garmin Connect 报告的“各功率区时间统计”100% 对齐；老固件或未配置自动回退 Coggan 7 区，设置页只读展示当前生效值，零重复配置）；白天与夜间全量色值严格落在 64 色 MIP 硬件网格 `{00, 55, AA, FF}`（白天：`Z1 0x555555` / `Z2 0x0055AA` / `Z3 0x00AA00` / `Z4 0xAA5500` / `Z5 0xFF5500` / `Z6 0xAA0000` / `Z7 0x5500AA`；告警胶囊 `0xFF0000`）。
+  - **竖线分隔副行 + 微分 W′bal + 本机/手机三语设置**：下方居中 `NP | LP | W'` 或 `NP | 30s | W'`（通过 `powerSubSlot` 自由切换）；内置标准微分 **W′bal 无氧余额模型**（默认开启、`CP` 为 `0` 时自动跟随佳明原生 FTP、`W' = 20000 J`，余额 `≤ 20%` 触发 / `≥ 25%` 解除 **W4 鲜红胶囊告警**）；支持 **Connect IQ 手机端 + Edge 码表本机 `Menu2` 离线设置**（完整覆盖英文 / 简体中文 / 繁體中文）。
 - **悬浮 36 秒心率趋势心电折线 + 对称心电心率 `/` 踏频 + Z5 红区强告警**：
   - 功率区与生理区之间取消静态灰线，升级为 **悬浮式 36 秒实时心率滚动折线图（E3）**：按当前心率区间分段着色（动态纵轴自适应、最小跨度 `20 bpm`），最右端附 1 Hz 心跳脉搏点，一眼看清飙升、稳态与回落。
   - 心率与踏频同享 **`36 px` 赛车斜体 Barlow Bold**（`≥ 200 bpm/rpm` 自动微缩防撞 `/`），中轴以 35 px 抗锯齿大斜杠 `/` 优雅分界；左侧 5 色心形内嵌 **1 px 白色心电脉冲波形**（内置防 Garmin `0xFF` 哨兵值与单调区间校验，**进入 Z5 红区自动切换鲜红反白胶囊告警**）；右侧经典静态 1:30 牙盘曲柄。
@@ -30,21 +41,20 @@
 
 ---
 
-## v2.4 主要更新 / What's New in v2.4
+## v2.5 主要更新 / What's New in v2.5
 
-- **赛车斜体无卡片视觉重塑与纯 64 色硬件对齐**：升级 `gen_bmfonts.swift` 离线烘焙 **9 套 7.5° 零裁切 Barlow Bold Italic** 位图字库（`68 / 50 / 44 / 36 / 24 / zone / sub_17 / lbl_13 / micro_8`），实现纯白无灰卡布局、顶栏 2 px 亮绿斜切实时速度条、12h `AM/PM` 与佳明上标小时圈时、**Zwift 风格 6 区时间堆叠功率条**（活跃区增高至 10 px + 白天黑外白内双框 / 夜间纯白框）、68 px 巨幅功率 + 基线贴齐 Z1–Z7 徽章、**悬浮 36 秒心率趋势心电折线**、心电波形心形 + 36 px 抗锯齿中轴大斜杠，日/夜全量色值 100% 对齐 Edge 540 64 色 MIP 硬件网格（Z3 翠绿 `0x00AA00`）。
-- **公/英制自动适配与 30 秒滚动功率**：跟随系统 `distanceUnits` / `elevationUnits` 无缝切换 `km/h · km · m` 与 `mph · mi · ft`；零额外数组开销复用 NP 30s 环形缓存，新增 `10s / 30s` 主功率窗口（共支持 `1s / 3s / 10s / 30s`）及功率区副槽 `LP / 30s` 切换开关（中英双语设置项 100% 同步）。
-- **严格 `typecheck=3` 模块化架构重构**：将单体视图拆分为 `TelemetrySession`（纯遥测编排与断点持久化，零 UI 依赖）、`RenderMetrics`、`VectorIcons`、`PowerDeckRenderer`、`TelemetryBands` 与薄壳 `VeloGlanceView`，全仓库单文件严控 `< 800` 行。
-- **算法、配置与持久化全面加固**：持久化 Lap 2+ 有效速度累加器与待锚定态，消除重载均速塌陷；防跨活动/归零脏断点、损坏断点不降级 Lap 1、0–5s 断点正常恢复；兼容 Garmin Connect Mobile `String`/`Float` 配置同步与 `0xFF`/`NaN`/`+Inf` 传感器毛刺拦截；修复 HR Z5 `200+ bpm` 越框撞 `/` 与常规速 `LP/AVG` 过早缩字。
-- **自动化质量门禁**：新增一站式本地验证脚本 `connectiq/scripts/verify.sh` 与 GitHub Actions 静态检查，覆盖 64 色网格、BMFont 图集/字形覆盖、全屏 5 区像素预算与 GEB 同构校验；全量 **32/32 Edge 540 模拟器 VM 单元测试 PASS**，严格 `-l 3 -w` 编译 **0 警告 / 0 错误**。
+- **Garmin Edge 全系列原生适配（540 / 840 / 1040 / 550 / 850 / 1050 / 1060）**：剔除旧款 30 系列，聚焦 `minApiLevel="4.2.0"` 现代 Edge 全系；通过 `monkey.jungle` 按机型路由 **4 档分辨率独立字库**（共 36 套零裁切 7.5° Barlow Bold Italic BMFont）与 **5 档精确尺寸启动图标**（`35 / 40 / 56 / 62 / 68 px`），`.iq` 商店包内每款机型仅打包自有字库，零体积浪费。
+- **响应式几何引擎 + Edge 540 逐像素恒等**：`RenderMetrics` 在 `onLayout` 一次缓存全部横纵锚点、呼吸间距、矢量图元倍率与自适应分屏阈值——在 `246 × 322`（540/840）上与 `v2.4.0` 保持 **0 像素偏差**（由 VM 单元测试锁死），在 `1040 / 550 / 850 / 1050 / 1060` 高分修长屏上纵向五段均匀呼吸、矢量图标与 E3 心率折线等比锐利放大。
+- **自动直读佳明原生 FTP 与自定义功率区（100% 赛中/赛后对齐）**：通过 `UserProfile.getFunctionalThresholdPower` 与 `UserProfile.getPowerZones` 自动同步用户在 Garmin Connect 配置的 FTP 与自定义功率分区（支持极化训练拉宽 Z2 或教练定制分区，并与码表原生页及赛后 Garmin Connect 功率区时间报告 100% 对齐；设置页只读展示实时生效值，不再需要手动重复输入 FTP）；同步修复 Edge 骑行心率区 `minZ1 == 0` 的读取兼容。
+- **码表本机离线设置页 + 英/简/繁三语支持**：新增 `SettingsMenu.mc`（`AppBase.getSettingsView()` + 原生 `WatchUi.Menu2`），离线骑行与按键/触屏机型均可直接调参；新增 `resources-zht/` 繁體中文，门禁强制校验 `eng / zhs / zht` 16 键 100% 对等。
+- **Connect IQ Store 纯商城发布门禁**：移除仓库中的侧载 `.prg` 产物；`verify.sh` 升级覆盖三语/只读设置与 4 档字库像素预算静态校验、全部 7 款机型 `-l 3 -w` 零警告编译、单包 `VeloGlance-v2.5.0.iq` 完整性核验、4 档分辨率各 **35/35 VM 单元测试 PASS** 与实时模拟器冒烟。
 
 ---
 
-## 安装到 Edge 540 / Sideloading
+## 安装 / Installation
 
-1. 从 [Releases](https://github.com/wzzlj/veloglance-540/releases) 或 [`connectiq/bin/VeloGlance.prg`](connectiq/bin/VeloGlance.prg) 下载 Release 版 `VeloGlance.prg`。
-2. 通过 USB 将 Edge 540 连接电脑（macOS 可使用 OpenMTP），把 `VeloGlance.prg` 复制到码表的 `Garmin/Apps/` 目录。
-3. 断开连接，在码表骑行活动配置中新建 **1 栏全屏数据页**，选择 **Connect IQ → VeloGlance** 即可使用。
+- **Garmin Connect IQ Store（推荐）**：通过 Garmin Connect IQ 手机 App 或 Edge 1050/1060 机载商店搜索 **VeloGlance** 直接安装，自动匹配对应 Edge 机型的专属分辨率构建包。
+- 在码表骑行活动配置中新建 **1 栏全屏数据页**，选择 **Connect IQ → VeloGlance** 即可使用（亦自动适配多分屏紧凑布局）。
 
 ---
 
@@ -54,36 +64,36 @@
 veloglance-540/
 ├── CLAUDE.md                        # GEB L1 仓库全景地图
 ├── .github/workflows/
-│   └── static-checks.yml            # CI 静态、资源与结构门禁流水线
-└── connectiq/                       # Garmin Connect IQ Monkey C 工程 (v2.4.0)
-    ├── manifest.xml                 # Edge 540 目标设备，minApiLevel 4.2.0，eng & zhs
-    ├── monkey.jungle                # 严格类型检查 typecheck=3，中英双语资源隔离
-    ├── source/                      # 模块化视图、渲染层、TelemetrySession、四大引擎与 32 项 VM 单测
-    ├── resources/                   # 英文设置项、字符串、图标与 9 套 7.5° 赛车斜体 Barlow Bold BMFont 字库
+│   └── static-checks.yml            # CI 静态、4 档资源与结构门禁流水线
+└── connectiq/                       # Garmin Connect IQ Monkey C 工程 (v2.5.0)
+    ├── manifest.xml                 # 7 款现代 Edge 目标设备，minApiLevel 4.2.0，eng & zhs
+    ├── monkey.jungle                # typecheck=3，按设备路由 4 档字库与 5 档图标，中英双语隔离
+    ├── source/                      # 模块化视图、响应式渲染层、TelemetrySession、四大引擎与 34 项 VM 单测
+    ├── resources/                   # 英文设置项、35x35 图标与 Tier S (246x322) 9 套斜体 BMFont
     ├── resources-zhs/               # 简体中文设置项字符串覆盖层
-    ├── tools/                       # Swift CoreText 7.5° 斜体光学字距 BMFont 生成脚本与 Barlow-Bold.ttf (OFL)
-    ├── scripts/
-    │   └── verify.sh                # 一站式静态检查、严格编译、产物体积校验与 VM 单测门禁
-    └── bin/
-        └── VeloGlance.prg           # Release 侧载成品（版本化 .iq 商店包由 Releases 分发）
+    ├── resources-edge-m/            # Tier M (Edge 1040, 282x470) 9 套 BMFont 与 40x40 图标
+    ├── resources-edge-l/            # Tier L (Edge 550/850, 420x600) 9 套 BMFont 与 56x56 图标
+    ├── resources-edge-xl/           # Tier XL (Edge 1050/1060, 480x800) 9 套 BMFont
+    ├── resources-icon-62/           # Edge 1060 专用 62x62 启动图标
+    ├── resources-icon-68/           # Edge 1050 专用 68x68 启动图标
+    ├── tools/                       # Swift CoreText 4 档斜体 BMFont 与高清图标烘焙脚本
+    └── scripts/
+        └── verify.sh                # 4 档静态检查、7 机型零警告编译、.iq 商店包导出与 4 档 VM 单测门禁
 ```
 
 ---
 
-## 本地验证、编译与测试 / Verify, Build & Test
+## 本地验证、构建商店包与测试 / Verify, Export Store `.iq` & Test
 
-环境要求：**Connect IQ SDK 9.3.0+**（含 `edge540` 设备包）、**OpenJDK 21**、**Python 3**、Garmin 开发者签名私钥（`.der`）。
+环境要求：**Connect IQ SDK 9.3.1+**（含 `edge540 / 840 / 1040 / 550 / 850 / 1050 / 1060` 设备包）、**OpenJDK 21**、**Python 3**、Garmin 开发者签名私钥（`.der`）。
 
 ```bash
-# 1. 运行零 SDK 静态检查（XML、双语键对等、BMFont 资源、反模式、行数与 GEB 文档同构）
+# 1. 运行零 SDK 静态检查（XML、双语键、4 档 36 套 BMFont、5 档图标、4 档像素预算与 GEB 同构）
 bash connectiq/scripts/verify.sh --static-only
 
-# 2. 运行完整质量门禁（静态检查 + 严格 -l 3 -w 零警告编译 + 产物体积校验 + 32 项 Edge 540 VM 单测）
+# 2. 运行全量 7 机型门禁并导出 Connect IQ Store 商店包（connectiq/bin/VeloGlance-v2.5.0.iq）
 SIGNING_KEY=/path/to/developer_key.der bash connectiq/scripts/verify.sh
 
-# 3. 完整门禁并导出 Connect IQ Store .iq 发布包（connectiq/bin/VeloGlance-v2.4.0.iq）
-SIGNING_KEY=/path/to/developer_key.der bash connectiq/scripts/verify.sh --package
-
-# （可选）重新烘焙 9 套 7.5° 赛车斜体 Barlow Bold BMFont 字库（macOS Swift）
+# （可选）重新烘焙 4 档 7.5° 赛车斜体 Barlow Bold BMFont 与 4 档高清图标（macOS Swift）
 swift connectiq/tools/gen_bmfonts.swift
 ```

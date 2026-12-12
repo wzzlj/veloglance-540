@@ -1,6 +1,6 @@
-// [INPUT]: 依赖 Toybox.Application/Lang/WatchUi 与 VeloGlanceView 的生命周期委托方法
-// [OUTPUT]: 导出 VeloGlanceApp 入口类，负责创建视图、响应配置变更与退出时刷盘检查点
-// [POS]: Connect IQ DataField 应用入口，衔接系统生命周期与 VeloGlanceView
+// [INPUT]: 依赖 Toybox.Application/Lang/WatchUi、VeloGlanceView 与 VeloGlanceSettingsMenu/Delegate
+// [OUTPUT]: 导出 VeloGlanceApp 入口类，负责创建视图、提供机上 Menu2 设置页、响应配置变更与退出刷盘
+// [POS]: Connect IQ DataField 应用入口，衔接系统生命周期、机上设置与 VeloGlanceView
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 import Toybox.Application;
@@ -17,6 +17,10 @@ class VeloGlanceApp extends Application.AppBase {
     function getInitialView() as [Views] or [Views, InputDelegates] {
         _view = new VeloGlanceView();
         return [_view as Views];
+    }
+
+    function getSettingsView() as [Views] or [Views, InputDelegates] or Null {
+        return [new VeloGlanceSettingsMenu(), new VeloGlanceSettingsDelegate(_view)];
     }
 
     function onSettingsChanged() as Void {

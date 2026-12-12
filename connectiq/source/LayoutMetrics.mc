@@ -1,11 +1,11 @@
 // [INPUT]: 依赖 Toybox.Lang 基础数值与数组类型
-// [OUTPUT]: 导出 Edge 540 246x322 无卡片赛车斜体几何常量、速度条常量、Day/Night 64色 MIP 调色板与区间对比度函数
+// [OUTPUT]: 导出 246x322 基准网格比例参考常量、速度条/功率条基元与 Day/Night 64色 MIP 调色板及对比度函数
 // [POS]: connectiq/source 的视觉令牌与调色板单一真源，被 RenderMetrics、VectorIcons、PowerDeckRenderer、TelemetryBands 与 VeloGlanceView 引用
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 import Toybox.Lang;
 
-// VeloGlance v2.4.0 — Edge 540 (246 x 322 px) Motorsport-Italic Deckless Layout & Native 64-Color MIP Palette
+// VeloGlance v2.5.0 — Edge Series (246x322 reference grid scaled across 540/840/1040/550/850/1050/1060) & 64-Color MIP Palette
 module LayoutMetrics {
     const CANVAS_W = 246;
     const CANVAS_H = 322;

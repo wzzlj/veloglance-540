@@ -7,10 +7,11 @@
 *.key
 *.pem
 
-# Connect IQ intermediate build artifacts & versioned Store packages (keep VeloGlance.prg for direct sideloading)
+# Connect IQ build outputs & Store packages (pure Store workflow: no sideload .prg tracked in git)
 connectiq/bin/gen/
 connectiq/bin/mir/
 connectiq/bin/internal-mir/
+connectiq/bin/*.prg
 connectiq/bin/*.debug.xml
 connectiq/bin/*.iq
 connectiq/bin/*-test*

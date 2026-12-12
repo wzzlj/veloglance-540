@@ -1,9 +1,12 @@
 <strings>
     <string id="AppName">VeloGlance</string>
-    <string id="FtpTitle">Manual FTP (W)</string>
+    <string id="SettingsTitle">VeloGlance Settings</string>
+    <string id="FtpTitle">Garmin FTP (Auto, Read-Only)</string>
+    <string id="PowerZonesTitle">Garmin Power Zones (Auto)</string>
     <string id="EnableWPrimeTitle">Enable W' Balance</string>
-    <string id="CpTitle">Critical Power - CP (W, 0 = use FTP)</string>
-    <string id="WPrimeTitle">W' Capacity (Joules, default 20000)</string>
+    <string id="CpTitle">Critical Power - CP (0 = FTP)</string>
+    <string id="CpAutoLabel">Auto (= FTP)</string>
+    <string id="WPrimeTitle">W' Capacity (1000–50000 J)</string>
     <string id="PowerModeTitle">Primary Power Window</string>
     <string id="PowerMode3s">3s Average</string>
     <string id="PowerMode1s">Instant (1s)</string>

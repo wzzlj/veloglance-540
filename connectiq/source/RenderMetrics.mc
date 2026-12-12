@@ -1,6 +1,6 @@
-// [INPUT]: 依赖 Toybox.Graphics、Toybox.Lang、Toybox.System、Toybox.WatchUi、Rez.Fonts 与 LayoutMetrics 几何常量
-// [OUTPUT]: 导出 RenderMetrics 类，管理 9 套 7.5° 赛车斜体 BMFont、0..322px 纵向锚点、公/英制单位缓存与斜体悬伸补偿
-// [POS]: connectiq/source 的字体、单位与度量缓存层，由 VeloGlanceView 持有并传入 PowerDeckRenderer 与 TelemetryBands
+// [INPUT]: 依赖 Toybox.Graphics、Toybox.Lang、Toybox.System、Toybox.WatchUi、Rez.Fonts 与 LayoutMetrics 基准网格常量
+// [OUTPUT]: 导出 RenderMetrics 类，管理 9 套 7.5° 斜体 BMFont、4 档 Edge 分辨率自适应锚点（246x322 逐像素恒等）、公/英制单位缓存与斜体悬伸补偿
+// [POS]: connectiq/source 的字体、单位与响应式几何缓存层，由 VeloGlanceView 持有并传入 VectorIcons、PowerDeckRenderer 与 TelemetryBands
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 import Toybox.Graphics;
@@ -23,11 +23,23 @@ class RenderMetrics {
     public var fLbl as Graphics.FontType = Graphics.FONT_XTINY;
     public var fMicro8 as Graphics.FontType = Graphics.FONT_XTINY;
 
-    // Cached canvas size, device settings (12/24h & Metric/Statute) & 0..322px deckless anchors
+    // Cached canvas size, responsive geometry anchors & device settings (12/24h & Metric/Statute)
     public var metricsCached as Boolean = false;
     public var unitsMeasured as Boolean = false;
+    public var isCompact as Boolean = false;
     public var canvasW as Number = LayoutMetrics.CANVAS_W;
     public var canvasH as Number = LayoutMetrics.CANVAS_H;
+    public var centerX as Number = LayoutMetrics.CENTER_X;
+    public var marginX as Number = LayoutMetrics.MARGIN_X;
+    public var marginRight as Number = LayoutMetrics.MARGIN_RIGHT;
+    public var barMarginX as Number = LayoutMetrics.BAR_MARGIN_X;
+    public var marginY as Number = LayoutMetrics.MARGIN_Y;
+    public var speedBarH as Number = LayoutMetrics.SPEED_BAR_H;
+    public var p2BarX as Number = LayoutMetrics.P2_BAR_X;
+    public var p2BarW as Number = LayoutMetrics.P2_BAR_W;
+    public var p2BarH as Number = LayoutMetrics.P2_BAR_H;
+    public var p2BarActiveH as Number = LayoutMetrics.P2_BAR_ACTIVE_H;
+    public var p2BarR as Number = LayoutMetrics.P2_BAR_R;
     public var is24Hour as Boolean = true;
     public var isStatuteDist as Boolean = false;
     public var isStatuteElev as Boolean = false;
@@ -87,8 +99,28 @@ class RenderMetrics {
     }
 
     // Optical spacing cushion for zero-clip 7.5-deg italic BMFonts (xoffset + width <= xadvance)
+    // Exact 246x322 identity: fontH<=39 -> 1, 40..74 -> 2; larger L/XL fonts scale cleanly (3..4)
     static function italicOverhang(fontH as Number) as Number {
+        if (fontH >= 100) { return 4; }
+        if (fontH >= 75)  { return 3; }
         return (fontH >= 40) ? 2 : 1;
+    }
+
+    // Exact integer scaling from 246x322 reference grid (identity when canvasW==246 / canvasH==322)
+    function sx(refPx as Number) as Number {
+        if (canvasW == LayoutMetrics.CANVAS_W) {
+            return refPx;
+        }
+        var v = ((refPx * canvasW) + 123) / LayoutMetrics.CANVAS_W;
+        return (refPx > 0 && v < 1) ? 1 : v;
+    }
+
+    function sy(refPx as Number) as Number {
+        if (canvasH == LayoutMetrics.CANVAS_H) {
+            return refPx;
+        }
+        var v = ((refPx * canvasH) + 161) / LayoutMetrics.CANVAS_H;
+        return (refPx > 0 && v < 1) ? 1 : v;
     }
 
     private function initFonts() as Void {
@@ -166,27 +198,70 @@ class RenderMetrics {
         wPctLbl       = dc.getTextWidthInPixels("%", fLbl);
         wWattLbl      = dc.getTextWidthInPixels("W", fLbl);
         syncUnitWidths(dc);
-
-        // Deterministic 0..322px deckless motorsport vertical rhythm (bSubVal=15)
-        topBarH = hZoneBadge + 3; // 20 + 3 = 23px obsidian top bar
-        speedBarY = topBarH;      // 23..25: exact 2px slanted Live Speed accent bar
-        speedY = speedBarY + LayoutMetrics.SPEED_BAR_H + 8; // 33..79 (ink 34..78)
-        spdSubY = speedY + hSpeed + 6;                      // 85..105 (ink 86..99)
-
-        p2Y = spdSubY + bSubVal + 13;                       // 113..119: 6px Zwift stacked bar (111..121 active)
-        powerY = p2Y + LayoutMetrics.P2_BAR_H + 8;          // 127..197: 68px giant italic Power
-        powerSubY = powerY + hPower + 6;                    // 203..223 (ink 204..217)
-        dividerY = powerSubY + bSubVal + 12;                // 230: crisp 1px horizontal divider
-
-        // Bottom 3-icon bar anchored 6px above bottom edge; HR x Cadence mathematically centered in corridor
-        bottomY = canvasH - LayoutMetrics.MARGIN_Y - bSubVal; // 322 - 6 - 15 = 301 (ink 302..315)
-        var bottomInkTop = bottomY + 1;
-        var corridorTop = dividerY + 1;
-        var hrInkH = hBio - 2; // barlow_36 ink spans [+1..+36] = 36px
-        var hrInkTop = corridorTop + ((bottomInkTop - corridorTop - hrInkH) / 2);
-        hrY = hrInkTop - 1;    // 247 (ink 248..283 -> symmetric ~17px above / 18px below)
-
+        applyCanvasLayout(canvasW, canvasH);
         metricsCached = true;
+    }
+
+    // Computes all horizontal & vertical band anchors from (w, h) & measured font heights.
+    // Guarantees exact pixel identity with v2.4.0 on 246x322 (Edge 540/840) and even vertical
+    // breathing across taller screens (1040 282x470, 550/850 420x600, 1050/1060 480x800).
+    function applyCanvasLayout(w as Number, h as Number) as Void {
+        canvasW = w;
+        canvasH = h;
+        centerX = w / 2;
+        marginX = sx(LayoutMetrics.MARGIN_X);
+        marginRight = canvasW - marginX;
+        barMarginX = sx(LayoutMetrics.BAR_MARGIN_X);
+        marginY = sy(LayoutMetrics.MARGIN_Y);
+        speedBarH = sx(LayoutMetrics.SPEED_BAR_H);
+
+        p2BarX = sx(LayoutMetrics.P2_BAR_X);
+        p2BarW = canvasW - (p2BarX * 2);
+        p2BarH = sx(LayoutMetrics.P2_BAR_H);
+        p2BarActiveH = p2BarH + (sx(2) * 2);
+        p2BarR = p2BarH / 2;
+
+        topBarH = hZoneBadge + sx(3);
+        speedBarY = topBarH;
+        bottomY = canvasH - marginY - bSubVal;
+
+        var bodyTop = speedBarY + speedBarH;
+        var bottomInkTop = bottomY + 1;
+        var hrInkH = hBio - 2;
+        var baseG1 = sx(8);
+        var baseG2 = sx(6);
+        var baseG3 = sx(13);
+        var baseG4 = sx(8);
+        var baseG5 = sx(6);
+        var baseG6 = sx(12);
+        var minCorridorH = hrInkH + sx(35);
+        var baseTotalH = baseG1 + hSpeed + baseG2 + bSubVal + baseG3 + p2BarH + baseG4 + hPower + baseG5 + bSubVal + baseG6 + 1 + minCorridorH;
+        var availH = bottomInkTop - bodyTop;
+        var extraH = availH - baseTotalH;
+        if (extraH < 0) { extraH = 0; }
+
+        // On 246x322 extraH==0 -> exact [8, 6, 13, 8, 6, 12] gaps; taller screens distribute extra breathing cleanly
+        var g1 = baseG1 + ((extraH * 12) / 100);
+        var g2 = baseG2 + ((extraH * 4) / 100);
+        var g3 = baseG3 + ((extraH * 24) / 100);
+        var g4 = baseG4 + ((extraH * 8) / 100);
+        var g5 = baseG5 + ((extraH * 4) / 100);
+        var g6 = baseG6 + ((extraH * 22) / 100);
+
+        speedY = bodyTop + g1;
+        spdSubY = speedY + hSpeed + g2;
+        p2Y = spdSubY + bSubVal + g3;
+        powerY = p2Y + p2BarH + g4;
+        powerSubY = powerY + hPower + g5;
+        dividerY = powerSubY + bSubVal + g6;
+
+        var corridorTop = dividerY + 1;
+        var hrInkTop = corridorTop + ((bottomInkTop - corridorTop - hrInkH) / 2);
+        hrY = hrInkTop - 1;
+
+        var minFullH = topBarH + speedBarH + hSpeed + bSubVal + p2BarH + hPower + bSubVal + hrInkH + bSubVal + sx(48);
+        var minFullW = (hPower * 26) / 10;
+        isCompact = (canvasH < minFullH || canvasW < minFullW);
     }
 
     // Lazily updates cached "<winLabel> W" string and pixel width only when window setting changes

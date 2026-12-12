@@ -1,5 +1,5 @@
-// [INPUT]: 依赖 Toybox.Application.Storage/Lang/Math/Test/UserProfile 与四大算法引擎、LayoutMetrics、VectorIcons、TelemetryBands
-// [OUTPUT]: 导出 SpeedSanityTest 模块，提供 14 项 Edge 540 模拟器 VM 核心算法、Zwift 6 区时间累计、顶栏时钟/圈时拆分、64 色不变量与单位换算单元测试
+// [INPUT]: 依赖 Toybox.Application.Storage/Lang/Math/Test/UserProfile 与四大算法引擎、TelemetrySession、VeloGlanceSettingsMenu、LayoutMetrics、VectorIcons、TelemetryBands
+// [OUTPUT]: 导出 SpeedSanityTest 模块，提供 15 项 VM 核心算法、佳明原生 FTP/自定义功率区、6 区时间累计、顶栏拆分、64 色不变量与单位换算单元测试
 // [POS]: connectiq/source 的核心引擎回归测试集，与 SessionSanityTest 共同构成自动化质量门禁
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -608,22 +608,22 @@ module SpeedSanityTest {
     }
 
     (:test)
-    function testZwiftZoneThresholdsAnd6SlotTimeAccumulation(logger as Test.Logger) as Boolean {
-        // FTP=250W with Zwift 60/75/90/105/118% + Z7>150% thresholds:
-        // Z1<=150W, Z2<=187.5W, Z3<=225W, Z4<=262.5W, Z5<=295W, Z6<=375W, Z7>375W
+    function testGarminCustomPowerZonesFallbackAnd6SlotTimeAccumulation(logger as Test.Logger) as Boolean {
+        // 1. Default Coggan 7-zone fallback at FTP=250W (55/75/90/105/120/150%):
+        // Z1<=137.5W, Z2<=187.5W, Z3<=225W, Z4<=262.5W, Z5<=300W, Z6<=375W, Z7>375W
         var pe = new PowerEngine(250, 1);
-        pe.update(145, 1000, true); // Z1 (58% <= 60%) -> slot 0 = 1s
+        pe.update(135, 1000, true); // Z1 (54% <= 55%) -> slot 0 = 1s
         if (pe.currentZone != 1 || pe.zoneSec[0] != 1) {
-            logger.error("Expected 145W/250W (58%) in Zwift Z1, got Z=" + pe.currentZone);
+            logger.error("Expected 135W/250W in Coggan Z1, got Z=" + pe.currentZone);
             return false;
         }
-        pe.update(160, 2000, true); // Z2 (64% > 62% hyst) -> slot 1 = 1s
-        pe.update(294, 3000, true); // Z5 (117.6% <= 118%) -> slot 4 = 1s
+        pe.update(160, 2000, true); // Z2 (64% > 57% hyst) -> slot 1 = 1s
+        pe.update(298, 3000, true); // Z5 (119.2% <= 120%) -> slot 4 = 1s
         if (pe.currentZone != 5 || pe.zoneSec[4] != 1) {
-            logger.error("Expected 294W/250W in Zwift Z5, got Z=" + pe.currentZone);
+            logger.error("Expected 298W/250W in Coggan Z5, got Z=" + pe.currentZone);
             return false;
         }
-        pe.update(310, 4000, true); // Z6 (124% > 120% hyst) -> slot 5 = 1s
+        pe.update(310, 4000, true); // Z6 (124% > 122% hyst) -> slot 5 = 1s
         pe.update(400, 5000, true); // Z7 (160% > 152% hyst) -> hero Z7, merges into slot 5 = 2s
         if (pe.currentZone != 7 || pe.zoneSec[5] != 2) {
             logger.error("Expected Z7 hero badge & Z6+Z7 merged slot 5 = 2s, got Z=" + pe.currentZone + " s5=" + pe.zoneSec[5]);
@@ -638,7 +638,30 @@ module SpeedSanityTest {
             logger.error("Expected 0W/pause/null/snap-back never to inflate zoneSec");
             return false;
         }
-        // Export & restore validation (reject corrupt arrays, accept valid 6-elem)
+        // 2. Custom Garmin 8-element power zones [minZ1, maxZ1..maxZ6, maxZ7] override Coggan ratios
+        var custom7 = [0, 110, 150, 180, 210, 240, 300, 4000] as Array<Number>;
+        if (!pe.setCustomPowerZones(custom7) || !pe.usingNativeZones || !pe.zoneSummaryStr.equals("110/150/180/210/240/300W")) {
+            logger.error("Expected valid Garmin 8-elem custom zones to install cleanly, got: " + pe.zoneSummaryStr);
+            return false;
+        }
+        pe.update(120, 8000, true); // 120W > 110W -> Z2 under custom zones (would be Z1 under Coggan 250W!)
+        if (pe.currentZone != 2) {
+            logger.error("Expected 120W to map to Z2 under custom [0,110,150,...], got Z=" + pe.currentZone);
+            return false;
+        }
+        // 3. Corrupt / non-monotonic / short arrays rejected cleanly -> reverts to Coggan fallback
+        if (pe.setCustomPowerZones([0, 200, 180, 220, 250, 300, 350, 4000]) ||
+            pe.setCustomPowerZones([0, 100, 150]) ||
+            pe.usingNativeZones) {
+            logger.error("Expected corrupt custom power zones to be rejected and revert usingNativeZones=false");
+            return false;
+        }
+        // 4. 5-zone custom array (trailing 4000W caps) accepted cleanly
+        if (!pe.setCustomPowerZones([0, 130, 160, 180, 200, 230, 4000, 4000]) || !pe.usingNativeZones) {
+            logger.error("Expected 5-zone custom power array with 4000W top caps to be accepted");
+            return false;
+        }
+        // 5. Export & restore validation (reject corrupt arrays, accept valid 6-elem)
         var exported = pe.exportZoneSec();
         var pe2 = new PowerEngine(250, 1);
         if (pe2.restoreZoneSec("bad") || pe2.restoreZoneSec([1, 2, 3]) || pe2.restoreZoneSec([1, -1, 0, 0, 0, 0])) {
@@ -649,7 +672,34 @@ module SpeedSanityTest {
             logger.error("Expected valid zoneSec round-trip restore");
             return false;
         }
-        logger.debug("Zwift thresholds, Z6+Z7 bar merge, pause/0W freeze & restore passed");
+        logger.debug("Garmin native custom power zones, Coggan fallback, 6-slot merge & restore passed");
+        return true;
+    }
+
+    (:test)
+    function testGarminNativeFtpZonesAndSettingsMenuHelpers(logger as Test.Logger) as Boolean {
+        var session = new TelemetrySession();
+        // On CIQ 6.0 Edge 540/1040/550/1050 Simulators, UserProfile.getFunctionalThresholdPower & getPowerZones exist
+        if (session.activeFtp < 50 || session.activeFtp > 600 ||
+            !session.ftpIsNative || !session.powerZonesNative ||
+            session.ftpDisplayStr.find("Garmin") == null ||
+            session.powerZonesDisplayStr.find("Garmin") == null) {
+            logger.error("Expected Garmin native FTP & power zones active in CIQ 6.0 VM, got ftp=" +
+                session.ftpDisplayStr + " zones=" + session.powerZonesDisplayStr);
+            return false;
+        }
+        var prof = VeloGlanceSettingsMenu.readNativeProfileStrings();
+        if (prof.size() != 2 || prof[0].find("W") == null || prof[1].find("W") == null) {
+            logger.error("Expected readNativeProfileStrings() to return live FTP & power zone summaries");
+            return false;
+        }
+        if (VeloGlanceSettingsMenu.nextInCycle(3, VeloGlanceSettingsMenu.WIN_CHOICES) != 10 ||
+            VeloGlanceSettingsMenu.nextInCycle(30, VeloGlanceSettingsMenu.WIN_CHOICES) != 1 ||
+            VeloGlanceSettingsMenu.nextInCycle(250, VeloGlanceSettingsMenu.CP_CHOICES) != 260) {
+            logger.error("Unexpected VeloGlanceSettingsMenu.nextInCycle behavior");
+            return false;
+        }
+        logger.debug("Garmin native FTP/power zones VM probe & SettingsMenu helpers passed: " + prof[0] + " / " + prof[1]);
         return true;
     }
 

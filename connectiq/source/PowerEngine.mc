@@ -1,5 +1,5 @@
 // [INPUT]: 依赖 Toybox.Lang 的基础类型与 Toybox.Math 的四次方根/舍入运算
-// [OUTPUT]: 导出 PowerEngine 类，提供 1s/3s/10s/30s 功率、30s 滚动均值、1 Hz 整秒桶 NP、Zwift 阈值 7 区间迟滞与 6 区时间累计
+// [OUTPUT]: 导出 PowerEngine 类，提供 1s/3s/10s/30s 功率、30s 滚动均值、1 Hz 整秒桶 NP、佳明原生自定义 7 功率区迟滞（无配置回退 Coggan 7 区）与 6 区时间累计
 // [POS]: 功率核心算法引擎，被 TelemetrySession 持有与驱动，无 UI 或 Storage 依赖
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -7,15 +7,20 @@ import Toybox.Lang;
 import Toybox.Math;
 
 // PowerEngine: Time-aware 1s/3s/10s/30s rolling power (including valid 0W), exact 1 Hz integer-second
-// bucketed Normalized Power (30s rolling 4th-power mean), Zwift-threshold 7-zone hysteresis, and 6-band zone time.
+// bucketed Normalized Power (30s rolling 4th-power mean), Garmin native custom power zones (fallback
+// Coggan 7-zone 55/75/90/105/120/150%) with +/-2% FTP hysteresis, and 6-band stacked zone time.
 class PowerEngine {
     private const MAX_VALID_POWER = 2500;
     private const MAX_BRIEF_DROPOUT_SEC = 5;
-    // Zwift power zone thresholds (60/75/90/105/118%) + Coggan Z7 (>150%)
-    private const ZONE_BOUNDS = [0.0, 0.60, 0.75, 0.90, 1.05, 1.18, 1.50];
+    // Garmin default Coggan 7-zone fallback ratios when UserProfile.getPowerZones() is unavailable
+    private const DEFAULT_ZONE_RATIOS = [0.55, 0.75, 0.90, 1.05, 1.20, 1.50];
 
     private var _ftp as Float? = null;
     private var _windowSec as Number = 3;
+    private var _zoneMaxW as Array<Float> = [137.5, 187.5, 225.0, 262.5, 300.0, 375.0];
+    private var _hasCustomZones as Boolean = false;
+    public var usingNativeZones as Boolean = false;
+    public var zoneSummaryStr as String = "";
 
     // 3s time-aware buffer
     private var _buf3 as Array<Number> = [0, 0, 0];
@@ -51,35 +56,116 @@ class PowerEngine {
         if (ftp != null && ftp > 0) {
             _ftp = ftp.toFloat();
         }
+        rebuildFallbackBounds();
         _windowSec = resolveWindowSec(windowSec);
         windowLabel = resolveWindowLabel(_windowSec);
         resetShortWindow();
     }
 
+    // Validates and installs Garmin native cycling power zone thresholds:
+    // Garmin returns 8-element [minZ1, maxZ1, maxZ2, maxZ3, maxZ4, maxZ5, maxZ6, maxZ7] (e.g. [0,110,150,180,210,240,300,4000]).
+    // Also gracefully supports 5-zone or 6-zone custom arrays where trailing open caps are >= 3500W.
+    function setCustomPowerZones(rawZones as Array<Number>?) as Boolean {
+        var parsed = parseGarminPowerZones(rawZones);
+        if (parsed == null) {
+            _hasCustomZones = false;
+            usingNativeZones = false;
+            rebuildFallbackBounds();
+            refreshCurrentZone();
+            return false;
+        }
+        var arr = parsed as Array<Float>;
+        for (var i = 0; i < 6; i += 1) {
+            _zoneMaxW[i] = arr[i];
+        }
+        _hasCustomZones = true;
+        usingNativeZones = true;
+        zoneSummaryStr = formatZoneSummary(arr);
+        refreshCurrentZone();
+        return true;
+    }
+
+    static function parseGarminPowerZones(rawZones as Array<Number>?) as Array<Float>? {
+        if (rawZones == null || rawZones.size() < 6) {
+            return null;
+        }
+        var n = rawZones.size();
+        var z0 = rawZones[0];
+        if (z0 < 0 || z0 >= 1000) {
+            return null;
+        }
+        // Extract up to 6 upper thresholds (indices 1..6); open-ended top caps (>= 3500W) terminate active zone count
+        var out = [99999.0, 99999.0, 99999.0, 99999.0, 99999.0, 99999.0] as Array<Float>;
+        var prev = z0;
+        var validCount = 0;
+        var maxIdx = (n - 1 < 6) ? (n - 1) : 6;
+        for (var i = 1; i <= maxIdx; i += 1) {
+            var v = rawZones[i];
+            if (v >= 3500) {
+                break;
+            }
+            if (v <= prev || v <= 0 || v > 3000) {
+                return null;
+            }
+            out[i - 1] = v.toFloat();
+            prev = v;
+            validCount += 1;
+        }
+        // Require at least 4 finite upper boundaries (i.e. >= 5 distinct power zones)
+        return (validCount >= 4) ? out : null;
+    }
+
+    private static function formatZoneSummary(bounds as Array<Float>) as String {
+        var s = "";
+        for (var i = 0; i < 6; i += 1) {
+            if (bounds[i] >= 90000.0) {
+                break;
+            }
+            if (s.length() > 0) { s += "/"; }
+            s += Math.round(bounds[i]).toNumber().format("%d");
+        }
+        return s + "W";
+    }
+
+    private function rebuildFallbackBounds() as Void {
+        if (_hasCustomZones) {
+            return;
+        }
+        var f = (_ftp != null && (_ftp as Float) > 0.0) ? (_ftp as Float) : 250.0;
+        for (var i = 0; i < 6; i += 1) {
+            _zoneMaxW[i] = f * DEFAULT_ZONE_RATIOS[i];
+        }
+        zoneSummaryStr = formatZoneSummary(_zoneMaxW);
+    }
+
+    private function refreshCurrentZone() as Void {
+        if (displayPower != null && (displayPower as Number) > 0 && (_hasCustomZones || _ftp != null)) {
+            currentZone = resolveZoneRaw((displayPower as Number).toFloat());
+        } else {
+            currentZone = 0;
+        }
+    }
+
     function setConfig(ftp as Number?, windowSec as Number) as Void {
         _ftp = (ftp != null && ftp > 0) ? ftp.toFloat() : null;
+        if (!_hasCustomZones) {
+            rebuildFallbackBounds();
+        }
         var newWin = resolveWindowSec(windowSec);
         if (newWin != _windowSec) {
             _windowSec = newWin;
             windowLabel = resolveWindowLabel(_windowSec);
             if (_windowSec == 10 && _cnt30 > 0) {
                 displayPower = computeTailMean30(10);
-                currentZone = (displayPower != null && (displayPower as Number) > 0 && _ftp != null)
-                    ? resolveZoneRaw((displayPower as Number).toFloat())
-                    : 0;
+                refreshCurrentZone();
             } else if (_windowSec == 30 && power30s != null) {
                 displayPower = power30s;
-                currentZone = ((displayPower as Number) > 0 && _ftp != null)
-                    ? resolveZoneRaw((displayPower as Number).toFloat())
-                    : 0;
+                refreshCurrentZone();
             } else {
                 resetShortWindow();
             }
-        } else if (displayPower != null && (displayPower as Number) > 0 && _ftp != null) {
-            // Recompute zone immediately on FTP change so UI reflects new threshold right away
-            currentZone = resolveZoneRaw((displayPower as Number).toFloat());
         } else {
-            currentZone = 0;
+            refreshCurrentZone();
         }
     }
 
@@ -364,32 +450,32 @@ class PowerEngine {
     }
 
     private function resolveZoneRaw(watts as Float) as Number {
-        if (_ftp == null || (_ftp as Float) <= 0.0 || watts <= 0.0) {
+        if ((!_hasCustomZones && (_ftp == null || (_ftp as Float) <= 0.0)) || watts <= 0.0) {
             return 0;
         }
-        var ratio = watts / (_ftp as Float);
-        if (ratio <= 0.60) { return 1; }
-        if (ratio <= 0.75) { return 2; }
-        if (ratio <= 0.90) { return 3; }
-        if (ratio <= 1.05) { return 4; }
-        if (ratio <= 1.18) { return 5; }
-        if (ratio <= 1.50) { return 6; }
+        if (watts <= _zoneMaxW[0]) { return 1; }
+        if (watts <= _zoneMaxW[1]) { return 2; }
+        if (watts <= _zoneMaxW[2]) { return 3; }
+        if (watts <= _zoneMaxW[3]) { return 4; }
+        if (watts <= _zoneMaxW[4]) { return 5; }
+        if (watts <= _zoneMaxW[5]) { return 6; }
         return 7;
     }
 
     private function resolveZoneWithHysteresis(watts as Float, prevZone as Number) as Number {
         var raw = resolveZoneRaw(watts);
-        if (prevZone == 0 || raw == prevZone || _ftp == null) {
+        if (prevZone == 0 || raw == prevZone) {
             return raw;
         }
-        var ratio = watts / (_ftp as Float);
-        var hyst = 0.02;
+        var baseFtp = (_ftp != null && (_ftp as Float) > 0.0) ? (_ftp as Float) : 250.0;
+        var hystW = baseFtp * 0.02;
+        if (hystW < 3.0) { hystW = 3.0; }
         if (raw > prevZone && prevZone >= 1 && prevZone <= 6) {
-            if (ratio < ZONE_BOUNDS[prevZone] + hyst) {
+            if (watts < _zoneMaxW[prevZone - 1] + hystW) {
                 return prevZone;
             }
         } else if (raw < prevZone && prevZone >= 2 && prevZone <= 7) {
-            if (ratio > ZONE_BOUNDS[prevZone - 1] - hyst) {
+            if (watts > _zoneMaxW[prevZone - 2] - hystW) {
                 return prevZone;
             }
         }

@@ -3,3 +3,15 @@ project.typecheck = 3
 base.sourcePath = source
 base.resourcePath = resources
 base.lang.zhs = resources-zhs
+base.lang.zht = resources-zht
+
+# Edge 1040 (282x470 MIP, 40x40 icon) — Tier M
+edge1040.resourcePath = $(base.resourcePath);resources-edge-m
+
+# Edge 550 / 850 (420x600 LCD, 56x56 icon) — Tier L
+edge550.resourcePath = $(base.resourcePath);resources-edge-l
+edge850.resourcePath = $(base.resourcePath);resources-edge-l
+
+# Edge 1050 / 1060 (480x800 LCD, 68x68 / 62x62 icons) — Tier XL
+edge1050.resourcePath = $(base.resourcePath);resources-edge-xl;resources-icon-68
+edge1060.resourcePath = $(base.resourcePath);resources-edge-xl;resources-icon-62

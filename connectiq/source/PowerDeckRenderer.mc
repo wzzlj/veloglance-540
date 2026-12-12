@@ -1,5 +1,5 @@
-// [INPUT]: 依赖 Toybox.Graphics/Lang、TelemetrySession、RenderMetrics 与 LayoutMetrics 调色板常量
-// [OUTPUT]: 导出无状态 PowerDeckRenderer 模块（Zwift 6 区时间堆叠条、drawHero 与 drawSubRow），严控 Edge 540 VM 栈深度
+// [INPUT]: 依赖 Toybox.Graphics/Lang、TelemetrySession、RenderMetrics 响应式度量与 LayoutMetrics 调色板常量
+// [OUTPUT]: 导出无状态 PowerDeckRenderer 模块（自适应 Zwift 6 区时间堆叠条、drawHero 与 drawSubRow），严控 DataField VM 栈深度
 // [POS]: connectiq/source 的功率主区专用渲染模块，由 VeloGlanceView.onUpdate 直接扁平调度，并向 TelemetryBands 提供堆叠条绘制
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -36,8 +36,8 @@ module PowerDeckRenderer {
             return 0;
         }
 
-        var minActive = (totalW >= 120) ? 12 : 8;
-        var minInactive = (totalW >= 120) ? 3 : 2;
+        var minActive = (totalW >= 120) ? (((totalW * 12) + 110) / 220) : 8;
+        var minInactive = (totalW >= 120) ? (((totalW * 3) + 110) / 220) : 2;
         var baseSum = 0;
         for (var i = 0; i < LayoutMetrics.P2_BAR_ZONES; i += 1) {
             if (_barEff[i] > 0) {
@@ -97,12 +97,13 @@ module PowerDeckRenderer {
         x0 as Number,
         baseY as Number,
         totalW as Number,
+        baseH as Number,
+        activeH as Number,
+        r as Number,
         track as Number,
         zoneColors as Array<Number>,
         isNight as Boolean
     ) as Void {
-        var baseH = LayoutMetrics.P2_BAR_H;
-        var r = LayoutMetrics.P2_BAR_R;
         var sumW = computeZoneBarWidths(zoneSec, activeZone, totalW, _barWidths);
         if (sumW <= 0) {
             dc.setColor(track, Graphics.COLOR_TRANSPARENT);
@@ -147,7 +148,7 @@ module PowerDeckRenderer {
             cx += sw;
         }
 
-        // Style A active zone highlight: height bump (6px -> 10px) + Day outer-black/inner-white frame or Night white frame
+        // Style A active zone highlight: height bump + Day outer-black/inner-white frame or Night white frame
         if (activeZone >= 1 && activeZone <= LayoutMetrics.POWER_ZONE_COUNT) {
             var activeSlot = (activeZone >= 6) ? 5 : (activeZone - 1);
             var aw = _barWidths[activeSlot];
@@ -156,29 +157,30 @@ module PowerDeckRenderer {
                 for (var k = 0; k < activeSlot; k += 1) {
                     ax += _barWidths[k];
                 }
-                var activeH = LayoutMetrics.P2_BAR_ACTIVE_H;
                 var activeY = baseY - ((activeH - baseH) / 2);
                 var activeCol = zoneColors[activeZone - 1];
+                var bdr = (baseH >= 10) ? 2 : 1;
 
                 if (!isNight) {
                     dc.setColor(0x000000, Graphics.COLOR_TRANSPARENT);
-                    dc.fillRectangle(ax - 1, activeY, aw + 2, activeH);
+                    dc.fillRectangle(ax - bdr, activeY, aw + (bdr * 2), activeH);
                     dc.setColor(0xFFFFFF, Graphics.COLOR_TRANSPARENT);
-                    dc.fillRectangle(ax, activeY + 1, aw, activeH - 2);
+                    dc.fillRectangle(ax, activeY + bdr, aw, activeH - (bdr * 2));
                     dc.setColor(activeCol, Graphics.COLOR_TRANSPARENT);
-                    var innerW = (aw > 2) ? (aw - 2) : 1;
-                    dc.fillRectangle(ax + 1, activeY + 2, innerW, activeH - 4);
+                    var innerW = (aw > bdr * 2) ? (aw - (bdr * 2)) : 1;
+                    var innerH = (activeH > bdr * 4) ? (activeH - (bdr * 4)) : 2;
+                    dc.fillRectangle(ax + bdr, activeY + (bdr * 2), innerW, innerH);
                 } else {
                     dc.setColor(0xFFFFFF, Graphics.COLOR_TRANSPARENT);
-                    dc.fillRectangle(ax - 1, activeY, aw + 2, activeH);
+                    dc.fillRectangle(ax - bdr, activeY, aw + (bdr * 2), activeH);
                     dc.setColor(activeCol, Graphics.COLOR_TRANSPARENT);
-                    dc.fillRectangle(ax, activeY + 1, aw, activeH - 2);
+                    dc.fillRectangle(ax, activeY + bdr, aw, activeH - (bdr * 2));
                 }
             }
         }
     }
 
-    // 3a. Zwift 6-zone time-stacked bar + 68px italic hero power + baseline-grounded Z-pill & "<win> W"
+    // 3a. Zwift 6-zone time-stacked bar + italic hero power + baseline-grounded Z-pill & "<win> W"
     function drawHero(
         dc as Graphics.Dc,
         session as TelemetrySession,
@@ -194,9 +196,12 @@ module PowerDeckRenderer {
             dc,
             session.zoneSec,
             curZ,
-            LayoutMetrics.P2_BAR_X,
+            rm.p2BarX,
             rm.p2Y,
-            LayoutMetrics.P2_BAR_W,
+            rm.p2BarW,
+            rm.p2BarH,
+            rm.p2BarActiveH,
+            rm.p2BarR,
             track,
             zoneColors,
             isNight
@@ -211,17 +216,20 @@ module PowerDeckRenderer {
         rm.syncWindowUnit(dc, session.powerWinLabel);
         var pW = dc.getTextWidthInPixels(pStr, pFont);
         var pOverhang = RenderMetrics.italicOverhang(pFontH);
-        var badgeH = rm.hZoneBadge + ((pFontH <= 52) ? 6 : 8);
-        var badgeW = rm.wZoneBadgeMax + 15;
-        if (badgeW < 46) { badgeW = 46; }
+        var isCompactHero = (pFontH <= rm.hPower4);
+        var badgeH = rm.hZoneBadge + (isCompactHero ? rm.sx(6) : rm.sx(8));
+        var badgeW = rm.wZoneBadgeMax + rm.sx(15);
+        var minBadgeW = rm.sx(46);
+        if (badgeW < minBadgeW) { badgeW = minBadgeW; }
         var rightColW = (badgeW > rm.wWinUnit) ? badgeW : rm.wWinUnit;
-        var colGap = 8;
+        var colGap = rm.sx(8);
+        var maxGroupW = rm.sx(224);
         var groupW = pW + pOverhang + colGap + rightColW;
-        if (groupW > 224) {
-            colGap = 5;
+        if (groupW > maxGroupW) {
+            colGap = rm.sx(5);
             groupW = pW + pOverhang + colGap + rightColW;
         }
-        if (groupW > 224) {
+        if (groupW > maxGroupW) {
             pFont = rm.fSpeed;
             pFontH = rm.hSpeed;
             pW = dc.getTextWidthInPixels(pStr, pFont);
@@ -229,11 +237,12 @@ module PowerDeckRenderer {
             groupW = pW + pOverhang + colGap + rightColW;
         }
 
-        var groupStartX = LayoutMetrics.CENTER_X - (groupW / 2);
-        if (groupStartX < 10) { groupStartX = 10; }
-        if (groupStartX + groupW > 236) {
-            groupStartX = 236 - groupW;
-            if (groupStartX < 10) { groupStartX = 10; }
+        var edgePad = rm.sx(10);
+        var groupStartX = rm.centerX - (groupW / 2);
+        if (groupStartX < edgePad) { groupStartX = edgePad; }
+        if (groupStartX + groupW > rm.canvasW - edgePad) {
+            groupStartX = rm.canvasW - edgePad - groupW;
+            if (groupStartX < edgePad) { groupStartX = edgePad; }
         }
         var pTopY = rm.powerY + ((rm.hPower - pFontH) / 2);
 
@@ -242,12 +251,12 @@ module PowerDeckRenderer {
 
         // Baseline-grounded right stack: "<win> W" flush with hero numeral baseline, bold italic Z-pill closely above
         var rightColCx = groupStartX + pW + pOverhang + colGap + (rightColW / 2);
-        var unitY = (pTopY + pFontH - 2) - rm.bLbl;
-        var badgeY = unitY - ((pFontH <= 52) ? 4 : 6) - badgeH;
+        var unitY = (pTopY + pFontH - rm.sx(2)) - rm.bLbl;
+        var badgeY = unitY - (isCompactHero ? rm.sx(4) : rm.sx(6)) - badgeH;
         if (badgeY < pTopY) { badgeY = pTopY; }
 
         dc.setColor(hasZone ? powerCol : track, Graphics.COLOR_TRANSPARENT);
-        dc.fillRoundedRectangle(rightColCx - (badgeW / 2), badgeY, badgeW, badgeH, 6);
+        dc.fillRoundedRectangle(rightColCx - (badgeW / 2), badgeY, badgeW, badgeH, rm.sx(6));
         dc.setColor(hasZone ? LayoutMetrics.getZoneBadgeTextColor(curZ, isNight) : muted, Graphics.COLOR_TRANSPARENT);
         dc.drawText(
             rightColCx,
@@ -285,32 +294,37 @@ module PowerDeckRenderer {
         var npW = dc.getTextWidthInPixels(npStr, vFont);
         var midW = dc.getTextWidthInPixels(midStr, vFont);
         var wW = showWp ? dc.getTextWidthInPixels(wStr, vFont) : 0;
-        var wPad = (showWp && session.wPrimeLowAlert) ? 4 : 0;
-        var lblGap = 3;
-        var sepGap = 7;
+        var wPad = (showWp && session.wPrimeLowAlert) ? rm.sx(4) : 0;
+        var lblGap = rm.sx(3);
+        var sepGap = rm.sx(7);
+        var pipeW = (rm.canvasW >= 380) ? 2 : 1;
+        var maxRowW = rm.sx(222);
 
-        var totalW = rm.wNpMicro + lblGap + npW + (sepGap * 2) + 1 + wMidLbl + lblGap + midW;
-        if (showWp) { totalW += (sepGap * 2) + 1 + (wPad * 2) + rm.wWPrimeMicro + lblGap + wW; }
-        if (totalW > 222) {
-            sepGap = 5;
-            lblGap = 2;
-            totalW = rm.wNpMicro + lblGap + npW + (sepGap * 2) + 1 + wMidLbl + lblGap + midW;
-            if (showWp) { totalW += (sepGap * 2) + 1 + (wPad * 2) + rm.wWPrimeMicro + lblGap + wW; }
+        var totalW = rm.wNpMicro + lblGap + npW + (sepGap * 2) + pipeW + wMidLbl + lblGap + midW;
+        if (showWp) { totalW += (sepGap * 2) + pipeW + (wPad * 2) + rm.wWPrimeMicro + lblGap + wW; }
+        if (totalW > maxRowW) {
+            sepGap = rm.sx(5);
+            lblGap = rm.sx(2);
+            totalW = rm.wNpMicro + lblGap + npW + (sepGap * 2) + pipeW + wMidLbl + lblGap + midW;
+            if (showWp) { totalW += (sepGap * 2) + pipeW + (wPad * 2) + rm.wWPrimeMicro + lblGap + wW; }
         }
-        if (totalW > 222) {
+        if (totalW > maxRowW) {
             vFont = rm.fLbl;
             vBase = rm.bLbl;
-            sepGap = 4;
+            sepGap = rm.sx(4);
             npW = dc.getTextWidthInPixels(npStr, vFont);
             midW = dc.getTextWidthInPixels(midStr, vFont);
             wW = showWp ? dc.getTextWidthInPixels(wStr, vFont) : 0;
-            totalW = rm.wNpMicro + lblGap + npW + (sepGap * 2) + 1 + wMidLbl + lblGap + midW;
-            if (showWp) { totalW += (sepGap * 2) + 1 + (wPad * 2) + rm.wWPrimeMicro + lblGap + wW; }
+            totalW = rm.wNpMicro + lblGap + npW + (sepGap * 2) + pipeW + wMidLbl + lblGap + midW;
+            if (showWp) { totalW += (sepGap * 2) + pipeW + (wPad * 2) + rm.wWPrimeMicro + lblGap + wW; }
         }
 
         var lblY = subY + vBase - rm.bLbl;
-        var cx = LayoutMetrics.CENTER_X - (totalW / 2);
-        if (cx < 10) { cx = 10; }
+        var edgePad = rm.sx(10);
+        var cx = rm.centerX - (totalW / 2);
+        if (cx < edgePad) { cx = edgePad; }
+        var pipeTop = subY + rm.sx(2);
+        var pipeBot = subY + vBase - rm.sx(1);
 
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
         dc.drawText(cx, lblY, rm.fLbl, "NP", Graphics.TEXT_JUSTIFY_LEFT);
@@ -320,8 +334,10 @@ module PowerDeckRenderer {
         cx += npW + sepGap;
 
         dc.setColor(divCol, Graphics.COLOR_TRANSPARENT);
-        dc.drawLine(cx, subY + 2, cx, subY + vBase - 1);
-        cx += 1 + sepGap;
+        dc.setPenWidth(pipeW);
+        dc.drawLine(cx, pipeTop, cx, pipeBot);
+        dc.setPenWidth(1);
+        cx += pipeW + sepGap;
 
         dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
         dc.drawText(cx, lblY, rm.fLbl, is30s ? "30s" : "LP", Graphics.TEXT_JUSTIFY_LEFT);
@@ -332,12 +348,15 @@ module PowerDeckRenderer {
 
         if (showWp) {
             dc.setColor(divCol, Graphics.COLOR_TRANSPARENT);
-            dc.drawLine(cx, subY + 2, cx, subY + vBase - 1);
-            cx += 1 + sepGap;
+            dc.setPenWidth(pipeW);
+            dc.drawLine(cx, pipeTop, cx, pipeBot);
+            dc.setPenWidth(1);
+            cx += pipeW + sepGap;
 
             if (session.wPrimeLowAlert) {
+                var pillPadY = rm.sx(1);
                 dc.setColor(LayoutMetrics.W4_BG, Graphics.COLOR_TRANSPARENT);
-                dc.fillRoundedRectangle(cx, subY - 1, rm.wWPrimeMicro + lblGap + wW + (wPad * 2), vBase + 3, 4);
+                dc.fillRoundedRectangle(cx, subY - pillPadY, rm.wWPrimeMicro + lblGap + wW + (wPad * 2), vBase + rm.sx(3), rm.sx(4));
                 dc.setColor(LayoutMetrics.W4_FG, Graphics.COLOR_TRANSPARENT);
                 dc.drawText(cx + wPad, lblY, rm.fLbl, "W'", Graphics.TEXT_JUSTIFY_LEFT);
                 dc.drawText(cx + wPad + rm.wWPrimeMicro + lblGap, subY, vFont, wStr, Graphics.TEXT_JUSTIFY_LEFT);

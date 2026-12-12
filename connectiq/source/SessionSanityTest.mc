@@ -1,5 +1,5 @@
 // [INPUT]: 依赖 Toybox.Application.Storage/Lang/Math/Test 与 LapEngine、GradeEngine、PowerEngine、WPrimeEngine、TelemetrySession、LayoutMetrics、RenderMetrics、PowerDeckRenderer
-// [OUTPUT]: 导出 SessionSanityTest 模块，提供 18 项会话编排、Zwift 堆叠条像素分配、E3 心率环缓、计圈防飙升、持久化容错、配置/传感器边界与 64 色 MIP 对比度单元测试
+// [OUTPUT]: 导出 SessionSanityTest 模块，提供 20 项会话编排、Zwift 堆叠条、E3 心率环缓、Edge 540 像素恒等与 4 档多机型响应式布局回归测试
 // [POS]: connectiq/source 的会话与边界回归测试集，与 SpeedSanityTest 共同构成自动化质量门禁
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -150,20 +150,22 @@ module SessionSanityTest {
 
     (:test)
     function testTelemetrySessionHrZonesAndSpeedGuards(logger as Test.Logger) as Boolean {
-        // 1. isValidHrZones catches 0xFF (255), non-monotonic, short, and <=0 arrays
+        // 1. isValidHrZones accepts Garmin Edge cycling minZ1==0 while catching 0xFF (255), non-monotonic, short, and negative arrays
         var validZ = [95, 115, 134, 152, 171, 190] as Array<Number>;
+        var edgeZeroMinZ = [0, 109, 133, 150, 168, 190] as Array<Number>;
         var bug255 = [95, 115, 134, 152, 171, 255] as Array<Number>;
         var nonMono = [95, 115, 134, 134, 171, 190] as Array<Number>;
         var shortZ = [95, 115, 134, 152, 171] as Array<Number>;
-        var zeroZ = [0, 115, 134, 152, 171, 190] as Array<Number>;
+        var negZ = [-1, 115, 134, 152, 171, 190] as Array<Number>;
 
         if (!TelemetrySession.isValidHrZones(validZ) ||
+            !TelemetrySession.isValidHrZones(edgeZeroMinZ) ||
             TelemetrySession.isValidHrZones(null) ||
             TelemetrySession.isValidHrZones(bug255) ||
             TelemetrySession.isValidHrZones(nonMono) ||
             TelemetrySession.isValidHrZones(shortZ) ||
-            TelemetrySession.isValidHrZones(zeroZ)) {
-            logger.error("Expected isValidHrZones to accept valid 6-elem monotonic array & reject invalid/255");
+            TelemetrySession.isValidHrZones(negZ)) {
+            logger.error("Expected isValidHrZones to accept valid 6-elem monotonic (incl. minZ1==0) & reject invalid/255");
             return false;
         }
 
@@ -663,6 +665,7 @@ module SessionSanityTest {
         // 5. TelemetrySession checkpoint round-trip preserves 6-zone seconds ("zt")
         var s1 = new TelemetrySession();
         s1.clearCheckpoint();
+        s1.powerEngine.setCustomPowerZones(null); // Deterministic Coggan fallback independent of simulator.ini zones
         s1.powerEngine.setConfig(250, 1);
         for (var t = 1; t <= 5; t += 1) {
             s1.powerEngine.update(250, t * 1000, true); // Z4 -> slot 3 = 5s
@@ -713,6 +716,71 @@ module SessionSanityTest {
             return false;
         }
         logger.debug("E3 HR sparkline ring buffer dedup, wrap & reset passed");
+        return true;
+    }
+
+    (:test)
+    function testEdge540ExactPixelIdentitySnapshot(logger as Test.Logger) as Boolean {
+        var rm = new RenderMetrics();
+        rm.hPower = 70; rm.hPower4 = 52; rm.hSpeed = 46; rm.hBio = 38; rm.hGrade = 27;
+        rm.hZoneBadge = 20; rm.bZoneBadge = 19; rm.hSubVal = 20; rm.bSubVal = 15;
+        rm.hLbl = 16; rm.bLbl = 12; rm.hMicro8 = 10; rm.bMicro8 = 9;
+        rm.applyCanvasLayout(246, 322);
+
+        if (rm.isCompact || rm.centerX != 123 || rm.marginX != 12 || rm.marginRight != 234 ||
+            rm.barMarginX != 9 || rm.marginY != 6 || rm.speedBarH != 2 ||
+            rm.p2BarX != 13 || rm.p2BarW != 220 || rm.p2BarH != 6 || rm.p2BarActiveH != 10 || rm.p2BarR != 3 ||
+            rm.topBarH != 23 || rm.speedBarY != 23 || rm.speedY != 33 || rm.spdSubY != 85 ||
+            rm.p2Y != 113 || rm.powerY != 127 || rm.powerSubY != 203 || rm.dividerY != 230 ||
+            rm.hrY != 247 || rm.bottomY != 301) {
+            logger.error("Edge 540 246x322 anchor drift detected: top=" + rm.topBarH + " spd=" + rm.speedY +
+                " p2=" + rm.p2Y + " pwr=" + rm.powerY + " div=" + rm.dividerY + " hr=" + rm.hrY + " bot=" + rm.bottomY);
+            return false;
+        }
+        rm.applyCanvasLayout(246, 160);
+        if (!rm.isCompact) {
+            logger.error("Expected Edge 540 2-field split (246x160) to enter compact mode");
+            return false;
+        }
+        logger.debug("Edge 540 246x322 exact pixel identity snapshot passed");
+        return true;
+    }
+
+    (:test)
+    function testMultiEdgeResponsiveLayoutsAndCompactDetection(logger as Test.Logger) as Boolean {
+        // Verify Tier M (1040 282x470), Tier L (550/850 420x600), Tier XL (1050/1060 480x800)
+        var tiers = [
+            [282, 470, 80, 59, 52, 43, 23, 17, 234],
+            [420, 600, 117, 87, 76, 64, 32, 24, 299],
+            [480, 800, 133, 99, 88, 72, 37, 28, 399]
+        ];
+        var rm = new RenderMetrics();
+        for (var i = 0; i < tiers.size(); i += 1) {
+            var cfg = tiers[i] as Array<Number>;
+            var cw = cfg[0];
+            var ch = cfg[1];
+            rm.hPower = cfg[2]; rm.hPower4 = cfg[3]; rm.hSpeed = cfg[4]; rm.hBio = cfg[5];
+            rm.hZoneBadge = cfg[6]; rm.bSubVal = cfg[7];
+            rm.applyCanvasLayout(cw, ch);
+
+            if (rm.isCompact || rm.marginX + rm.marginRight != cw || (rm.p2BarX * 2) + rm.p2BarW != cw ||
+                rm.p2BarActiveH <= rm.p2BarH || rm.speedBarH < 2 ||
+                !(rm.topBarH == rm.speedBarY && rm.speedBarY + rm.speedBarH < rm.speedY &&
+                  rm.speedY + rm.hSpeed < rm.spdSubY && rm.spdSubY + rm.bSubVal < rm.p2Y &&
+                  rm.p2Y + rm.p2BarH < rm.powerY && rm.powerY + rm.hPower < rm.powerSubY &&
+                  rm.powerSubY + rm.bSubVal < rm.dividerY && rm.dividerY < rm.hrY &&
+                  rm.hrY + rm.hBio < rm.bottomY && rm.bottomY + rm.bSubVal < ch)) {
+                logger.error("Responsive layout invariant failed for " + cw + "x" + ch);
+                return false;
+            }
+            // 2-field split height must switch cleanly to compact layout
+            rm.applyCanvasLayout(cw, cfg[8]);
+            if (!rm.isCompact) {
+                logger.error("Expected 2-field split " + cw + "x" + cfg[8] + " to enter compact mode");
+                return false;
+            }
+        }
+        logger.debug("Multi-Edge 4-tier responsive layout & split-screen detection passed");
         return true;
     }
 }
