@@ -1,7 +1,7 @@
 project: VeloGlance - Garmin Edge 全系列（540/840/1040/550/850/1050/1060）Connect IQ 全屏骑行数据字段 (v2.5.0)
 stack: Garmin Connect IQ SDK 9.3.1+ (minApiLevel 4.2.0) + Monkey C (typecheck=3) + OpenJDK 21 + Swift CoreText 4-Tier BMFont + Bash/Python 3.12 CI
 directory:
-  connectiq/: Monkey C 工程、三语与 4 档分辨率资源、BMFont 工具与质量门禁（12 个子目录：source/、resources/、resources-zhs/、resources-zht/、resources-edge-m/、resources-edge-l/、resources-edge-xl/、resources-icon-62/、resources-icon-68/、tools/、scripts/、bin/）
+  connectiq/: Monkey C 工程、三语与 4 档分辨率资源、BMFont 工具与质量门禁（11 个子目录：source/、resources/、resources-zhs/、resources-zht/、resources-edge-m/、resources-edge-l/、resources-edge-xl/、resources-icon-62/、resources-icon-68/、tools/、scripts/）
   .github/workflows/: GitHub Actions 静态质量门禁流水线
 config:
   connectiq/manifest.xml: 应用元数据、7 款现代 Edge 设备目标（540/840/1040/550/850/1050/1060）、v2.5.0 版本、UserProfile 权限与 eng/zhs/zht 语言声明

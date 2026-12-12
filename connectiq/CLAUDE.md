@@ -15,5 +15,4 @@ members:
   resources-icon-68/: Edge 1050 专用 68x68 启动图标覆盖层
   tools/: macOS CoreText 4 档光学字距 BMFont 与高清图标烘焙脚本及 Barlow-Bold.ttf
   scripts/: 统一本地与 CI 质量门禁及 7 机型 Connect IQ Store .iq 发布验证脚本
-  bin/: 本地临时构建与 Connect IQ Store .iq 商店包输出目录（全量 gitignored）
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
